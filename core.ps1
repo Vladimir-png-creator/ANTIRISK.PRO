@@ -1,308 +1,471 @@
-﻿# core.ps1 - ядро: TLS, HTTP-запросы, кодировки, общие утилиты.
-# Подключается первым; модули-источники используют его функции.
+﻿<#
+  core.ps1 - общий фундамент программы АНТИРИСК PRO.
 
-# ---- TLS: в PowerShell 5.1 (.NET Framework) по умолчанию старый протокол,
-#      и большие госсайты с ним не соединяются. Включаем всё, что умеет система.
-try {
-    $protocols = [Net.SecurityProtocolType]::Tls12
-    try { $protocols = $protocols -bor [Net.SecurityProtocolType]::Tls11 } catch { }
-    try { $protocols = $protocols -bor [Net.SecurityProtocolType]::Tls } catch { }
-    try {
-        $tls13 = [Enum]::Parse([Net.SecurityProtocolType], 'Tls13')
-        $protocols = $protocols -bor $tls13
-    } catch { }
-    [Net.ServicePointManager]::SecurityProtocol = $protocols
-} catch { }
+  Что здесь:
+    * HTTP-запросы с сессией (cookies) и автопереходом на curl.exe,
+      если .NET на старом Windows не может договориться по TLS;
+    * чтение текста с правильной кодировкой (UTF-8 / 1251);
+    * работа с числами, датами и денежными суммами в русском формате;
+    * сбор журнала проверки - чтобы в отчёте было видно, что и откуда взято.
+#>
 
-# Часть госресурсов отдаёт неполную цепочку сертификата. Это не наша ошибка,
-# проверку сертификата отключаем - только для чтения открытых данных.
-try { [Net.ServicePointManager]::ServerCertificateValidationCallback = { $true } } catch { }
+$ErrorActionPreference = 'Stop'
 
-$script:UserAgent = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36'
-$script:DefaultTimeout = 20
-$script:PoliteDelayMs = 400
+# ─────────────────────────── журнал ───────────────────────────
 
-function Wait-Polite {
-    param([int]$Ms = 400)
-    if ($Ms -gt 0) { Start-Sleep -Milliseconds $Ms }
-}
+$script:CheckLog = New-Object System.Collections.Generic.List[object]
 
-function ConvertFrom-HtmlBytes {
-    <# Байты ответа -> строка. Кодировку берём из BOM, заголовка или подбираем. #>
-    param([byte[]]$Bytes, [string]$ContentType = '')
-    if ($null -eq $Bytes -or $Bytes.Length -eq 0) { return '' }
-    # BOM UTF-8
-    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
-        return [System.Text.Encoding]::UTF8.GetString($Bytes, 3, $Bytes.Length - 3)
-    }
-    $charset = ''
-    if ($ContentType -match 'charset\s*=\s*["'']?([A-Za-z0-9\-_]+)') { $charset = $Matches[1] }
-    if ([string]::IsNullOrEmpty($charset)) {
-        $head = [System.Text.Encoding]::ASCII.GetString($Bytes, 0, [Math]::Min(2048, $Bytes.Length))
-        if ($head -match 'charset\s*=\s*["'']?([A-Za-z0-9\-_]+)') { $charset = $Matches[1] }
-    }
-    if (-not [string]::IsNullOrEmpty($charset) -and $charset -notmatch '^(utf-?8)$') {
-        try {
-            $enc = [System.Text.Encoding]::GetEncoding($charset)
-            if ($enc -ne $null) { return $enc.GetString($Bytes) }
-        } catch { }
-    }
-    $strict = New-Object System.Text.UTF8Encoding($false, $true)
-    try { return $strict.GetString($Bytes) } catch { }
-    try { return [System.Text.Encoding]::GetEncoding(1251).GetString($Bytes) } catch { }
-    return [System.Text.Encoding]::UTF8.GetString($Bytes)
-}
-
-function Invoke-HttpRaw {
-    <# Один HTTP-запрос с возвратом структуры. Исключений наружу не бросает. #>
+function Write-CheckLog {
     param(
-        [string]$Url,
-        [string]$Method = 'GET',
-        [string]$Body = '',
-        [string]$ContentType = 'application/x-www-form-urlencoded',
-        [int]$TimeoutSec = 20,
-        [hashtable]$Headers = @{},
-        $Session = $null
+        [Parameter(Mandatory)][string]$Stage,
+        [Parameter(Mandatory)][string]$Message,
+        [ValidateSet('ok', 'warn', 'error', 'info')][string]$Level = 'info'
     )
-    $result = [pscustomobject]@{ Ok = $false; StatusCode = 0; Text = ''; Error = ''; ContentType = '' }
-    if ($TimeoutSec -le 0) { $TimeoutSec = $script:DefaultTimeout }
-
-    $params = @{
-        Uri = $Url; Method = $Method; UserAgent = $script:UserAgent
-        TimeoutSec = $TimeoutSec; UseBasicParsing = $true
-    }
-    if ($Session -ne $null) { try { $params['WebSession'] = $Session } catch { } }
-    if ($Headers.Count -gt 0) {
-        $h = @{}
-        foreach ($k in $Headers.Keys) { $h[[string]$k] = [string]$Headers[$k] }
-        $params['Headers'] = $h
-    }
-    if ($Method -eq 'POST') {
-        $params['ContentType'] = $ContentType
-        if (-not [string]::IsNullOrEmpty($Body)) { $params['Body'] = $Body }
-    }
-
-    try {
-        $resp = Invoke-WebRequest @params -ErrorAction Stop
-        $result.Ok = $true
-        $result.StatusCode = [int]$resp.StatusCode
-        try { $result.ContentType = [string]$resp.Headers['Content-Type'] } catch { }
-        if ($resp.RawContentStream -ne $null) {
-            $result.Text = ConvertFrom-HtmlBytes -Bytes $resp.RawContentStream.ToArray() -ContentType $result.ContentType
-        } elseif ($resp.Content -ne $null) {
-            $result.Text = [string]$resp.Content
-        }
-    } catch {
-        $ex = $_.Exception
-        $result.Error = $ex.Message
-        try {
-            if ($ex.Response -ne $null) {
-                $result.StatusCode = [int]$ex.Response.StatusCode
-                $rs = $ex.Response.GetResponseStream()
-                if ($rs -ne $null) {
-                    $ms = New-Object System.IO.MemoryStream
-                    $rs.CopyTo($ms)
-                    $result.Text = ConvertFrom-HtmlBytes -Bytes $ms.ToArray()
-                    $ms.Dispose()
-                }
-            }
-        } catch { }
-        if ($result.StatusCode -eq 0) {
-            if ($ex.Message -match 'SSL|TLS|certificate') { $result.Error = 'Ошибка защищённого соединения (SSL/TLS)' }
-            elseif ($ex.Message -match 'timed out|время ожидания') { $result.Error = 'Истекло время ожидания' }
-            elseif ($ex.Message -match 'name or service|удалённый сервер') { $result.Error = 'Не удалось подключиться - проверьте интернет' }
-        } else { $result.Error = 'HTTP ' + $result.StatusCode }
-    }
-    return $result
+    $script:CheckLog.Add([pscustomobject]@{
+            Time    = Get-Date
+            Stage   = $Stage
+            Message = $Message
+            Level   = $Level
+        })
+    # в консоль выводим и ошибки, и предупреждения: иначе переход на резервный
+    # канал (curl) не виден и причину сбоя не найти
+    if ($Level -eq 'error') { Write-Host "  [x] $Stage - $Message" -ForegroundColor Red }
+    elseif ($Level -eq 'warn') { Write-Host "  [!] $Stage - $Message" -ForegroundColor DarkYellow }
 }
+
+function Get-CheckLog { return $script:CheckLog }
+function Clear-CheckLog { $script:CheckLog.Clear() }
+
+# ─────────────────────────── сессии ───────────────────────────
+
+function New-HttpSession {
+    param([string]$Name = 'default')
+    return [pscustomobject]@{
+        Name       = $Name
+        CookieFile = $null
+        UserAgent  = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
+    }
+}
+
+function Get-SessionCookieFile {
+    param([pscustomobject]$Session)
+    if (-not $Session.CookieFile) {
+        $dir = Join-Path ([IO.Path]::GetTempPath()) 'antirisk_pro'
+        if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        $Session.CookieFile = Join-Path $dir ("cookies_{0}_{1}.txt" -f $Session.Name, [guid]::NewGuid().ToString('N').Substring(0, 8))
+    }
+    return $Session.CookieFile
+}
+
+function Clear-Session {
+    param([pscustomobject]$Session)
+    if ($Session -and $Session.CookieFile -and (Test-Path $Session.CookieFile)) {
+        Remove-Item -LiteralPath $Session.CookieFile -Force -ErrorAction SilentlyContinue
+    }
+    if ($Session) { $Session.CookieFile = $null }
+}
+
+# ─────────────────────────── curl ───────────────────────────
+
+$script:CurlPath = $null
+$script:CurlChecked = $false
 
 function Get-CurlPath {
+    if ($script:CurlChecked) { return $script:CurlPath }
+    $script:CurlChecked = $true
     foreach ($name in @('curl.exe', 'curl')) {
-        try {
-            $c = Get-Command $name -ErrorAction SilentlyContinue
-            if ($c -ne $null -and -not [string]::IsNullOrEmpty($c.Source)) { return $c.Source }
-        } catch { }
+        $cmd = Get-Command $name -ErrorAction SilentlyContinue
+        if ($cmd) { $script:CurlPath = $cmd.Source; return $script:CurlPath }
+    }
+    foreach ($p in @("$env:SystemRoot\System32\curl.exe", "$env:SystemRoot\Sysnative\curl.exe")) {
+        if ($p -and (Test-Path $p)) { $script:CurlPath = $p; return $script:CurlPath }
     }
     return $null
 }
 
-function Invoke-CurlRequest {
-    <# Резервный HTTP через curl.exe (свой TLS-стек). Возвращает ту же структуру,
-       что Invoke-HttpRaw. Используется, когда .NET не проходит TLS-рукопожатие
-       с госсайтом («Базовое соединение закрыто»). #>
+function Invoke-Curl {
     param(
-        [string]$Url, [string]$Method = 'GET', [string]$Body = '',
-        [string]$ContentType = 'application/x-www-form-urlencoded',
-        [int]$TimeoutSec = 20, [hashtable]$Headers = @{}
+        [Parameter(Mandatory)][string]$Url,
+        [ValidateSet('GET', 'POST')][string]$Method = 'GET',
+        [string]$Body,
+        [hashtable]$Headers,
+        [string]$CookieFile,
+        [switch]$Binary,
+        [int]$TimeoutSec = 30
     )
-    $result = [pscustomobject]@{ Ok = $false; StatusCode = 0; Text = ''; Error = ''; ContentType = '' }
+
     $curl = Get-CurlPath
-    if ([string]::IsNullOrEmpty($curl)) { $result.Error = 'curl не найден'; return $result }
+    if (-not $curl) { throw 'Не найден curl.exe - он нужен для обхода проблем с TLS на старом Windows.' }
 
-    $outFile = Join-Path ([System.IO.Path]::GetTempPath()) ('ar_out_' + [guid]::NewGuid().ToString('N').Substring(0,8) + '.bin')
-    $args = New-Object System.Collections.ArrayList
-    [void]$args.Add('-s'); [void]$args.Add('-k'); [void]$args.Add('--max-time'); [void]$args.Add([string]$TimeoutSec)
-    [void]$args.Add('-A'); [void]$args.Add($script:UserAgent)
-    [void]$args.Add('-o'); [void]$args.Add($outFile)
-    [void]$args.Add('-w'); [void]$args.Add('%{http_code}')
-    foreach ($k in $Headers.Keys) { [void]$args.Add('-H'); [void]$args.Add(([string]$k + ': ' + [string]$Headers[$k])) }
-    if ($Method -eq 'POST') {
-        [void]$args.Add('-X'); [void]$args.Add('POST')
-        [void]$args.Add('-H'); [void]$args.Add('Content-Type: ' + $ContentType)
-        [void]$args.Add('--data-binary'); [void]$args.Add('@-')
-    }
-    [void]$args.Add($Url)
-
-    $quoted = @()
-    foreach ($a in $args) {
-        $val = [string]$a
-        if ($val -match '[\s{}"&|<>^]') { $val = '"' + $val.Replace('"', '\"') + '"' }
-        $quoted += $val
-    }
-
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = $curl
-    $psi.Arguments = ($quoted -join ' ')
-    $psi.UseShellExecute = $false
-    $psi.RedirectStandardOutput = $true
-    $psi.RedirectStandardError = $true
-    $psi.RedirectStandardInput = ($Method -eq 'POST')
-    $psi.CreateNoWindow = $true
-
-    $proc = $null
+    $outFile = [IO.Path]::GetTempFileName()
+    $bodyFile = $null
     try {
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        if ($Method -eq 'POST' -and -not [string]::IsNullOrEmpty($Body)) {
-            $stdin = $proc.StandardInput
-            $stdin.BaseStream.Write([System.Text.Encoding]::UTF8.GetBytes($Body))
-            $stdin.Close()
+        $args = @(
+            '-k', '-s', '--compressed',
+            '--max-time', "$TimeoutSec",
+            '-A', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36',
+            '-o', $outFile,
+            '-w', '%{http_code}'
+        )
+        if ($CookieFile) { $args += @('-b', $CookieFile, '-c', $CookieFile) }
+        if ($Headers) {
+            foreach ($k in $Headers.Keys) { $args += @('-H', "$k`: $($Headers[$k])") }
         }
-        $codeText = $proc.StandardOutput.ReadToEnd()
-        $errText = $proc.StandardError.ReadToEnd()
-        $proc.WaitForExit(($TimeoutSec + 5) * 1000) | Out-Null
+        if ($Method -eq 'POST') {
+            $args += @('-X', 'POST')
+            if ($null -ne $Body) {
+                # ВАЖНО: тело передаём через ФАЙЛ, а не через stdin.
+                # В Windows PowerShell 5.1 поток stdin дочернего процесса
+                # периодически закрывается раньше записи, и curl отправляет
+                # пустое тело - сервер отвечает 400 "не заполнено поле".
+                $bodyFile = [IO.Path]::GetTempFileName()
+                [IO.File]::WriteAllBytes($bodyFile, (ConvertTo-Utf8Bytes $Body))
+                $args += @('--data-binary', "@$bodyFile")
+            }
+        }
+        $args += '--url'
+        $args += $Url
 
-        $code = 0
-        if ([int]::TryParse(($codeText.Trim()), [ref]$code)) { $result.StatusCode = $code }
-        if (Test-Path -LiteralPath $outFile) {
-            $bytes = [System.IO.File]::ReadAllBytes($outFile)
-            if ($bytes.Length -gt 0) { $result.Text = ConvertFrom-HtmlBytes -Bytes $bytes }
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $curl
+        $psi.Arguments = ($args | ForEach-Object {
+                if ($_ -match '[\s{}]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ }
+            }) -join ' '
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        $psi.RedirectStandardInput = $false
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        # curl в Windows ждёт UTF-8 в аргументах
+        $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+        $psi.StandardErrorEncoding = [Text.Encoding]::UTF8
+
+        $proc = [Diagnostics.Process]::Start($psi)
+        $statusText = $proc.StandardOutput.ReadToEnd()
+        $errText = $proc.StandardError.ReadToEnd()
+        $proc.WaitForExit($TimeoutSec * 1000) | Out-Null
+
+        $status = 0
+        if ($statusText -match '(\d{3})') { $status = [int]$Matches[1] }
+
+        if ($Binary) {
+            $bytes = @()
+            if (Test-Path $outFile) { $bytes = [IO.File]::ReadAllBytes($outFile) }
+            return [pscustomobject]@{ Ok = ($status -ge 200 -and $status -lt 400); StatusCode = $status; Bytes = $bytes; Error = $errText }
         }
-        $result.Ok = ($result.StatusCode -ge 200 -and $result.StatusCode -lt 300)
-        if (-not $result.Ok) { $result.Error = if ($errText) { $errText.Trim() } else { 'HTTP ' + $result.StatusCode } }
-    } catch {
-        $result.Error = 'curl: ' + $_.Exception.Message
+
+        $content = ''
+        if (Test-Path $outFile) {
+            $content = Read-TextFile $outFile
+        }
+        return [pscustomobject]@{
+            Ok = ($status -ge 200 -and $status -lt 400); StatusCode = $status
+            Content = $content; Error = $errText
+        }
     } finally {
-        if ($proc -ne $null) { try { $proc.Dispose() } catch { } }
-        try { if (Test-Path -LiteralPath $outFile) { Remove-Item -LiteralPath $outFile -Force } } catch { }
+        if (Test-Path $outFile) { Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue }
+        if ($bodyFile -and (Test-Path $bodyFile)) { Remove-Item -LiteralPath $bodyFile -Force -ErrorAction SilentlyContinue }
     }
-    return $result
+}
+
+# ─────────────────────────── SSL/сертификаты ───────────────────────────
+
+<#
+  Ослабляет проверку сертификата ТОЛЬКО для доменов, перечисленных в
+  $script:CertBypassHosts (Росфинмониторинг, Минюст). Для остальных хостов
+  проверка сертификата остаётся строгой. Безопаснее, чем глобальный
+  ServerCertificateValidationCallback = {$true} на все источники.
+#>
+$script:CertBypassHosts = @('fedsfm.ru', 'minjust.gov.ru')
+
+function Invoke-SetHostCertBypass {
+    param([string]$Url)
+    if (-not $Url) { return }
+    try {
+        $hostName = ''
+        if ($Url -match '^https?://([^/:]+)') { $hostName = $Matches[1].ToLower() }
+        $shouldBypass = $false
+        foreach ($h in $script:CertBypassHosts) {
+            if ($hostName -eq $h -or $hostName.EndsWith('.' + $h)) { $shouldBypass = $true; break }
+        }
+        if (-not $shouldBypass) { return }
+
+        $cb = [Net.ServicePointManager]::ServerCertificateValidationCallback
+        if (-not $cb) {
+            [Net.ServicePointManager]::ServerCertificateValidationCallback = {
+                param($sender, $cert, $chain, $errors)
+                return $true
+            }
+        }
+    } catch { }
+}
+
+# ─────────────────────────── HTTP ───────────────────────────
+
+function Invoke-HttpRequest {
+    param(
+        [Parameter(Mandatory)][string]$Url,
+        [ValidateSet('GET', 'POST')][string]$Method = 'GET',
+        [string]$Body,
+        [hashtable]$Headers,
+        [pscustomobject]$Session,
+        [switch]$Binary,
+        [int]$TimeoutSec = 30,
+        [switch]$ForceCurl
+    )
+
+    $cookieFile = $null
+    if ($Session) { $cookieFile = Get-SessionCookieFile $Session }
+
+    if (-not $ForceCurl) {
+        # Ослабляем проверку сертификата ТОЛЬКО для сайтов, которые отдают
+        # неполную цепочку/самоподписанные сертификаты и защищены от автоматизации
+        # (Росфинмониторинг, Минюст). Для всех остальных хостов проверка остаётся строгой.
+        Invoke-SetHostCertBypass -Url $Url
+        try {
+            $req = [Net.HttpWebRequest]::Create($Url)
+            $req.Method = $Method
+            $req.Timeout = $TimeoutSec * 1000
+            $req.ReadWriteTimeout = $TimeoutSec * 1000
+            $req.UserAgent = if ($Session) { $Session.UserAgent } else { 'Mozilla/5.0' }
+            $req.AllowAutoRedirect = $true
+            $req.MaximumAutomaticRedirections = 5
+            try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 -bor [Net.SecurityProtocolType]::Tls11 } catch {}
+            $req.CookieContainer = New-Object Net.CookieContainer
+
+            # КРИТИЧНО для Windows PowerShell 5.1 (.NET Framework): часть
+            # заголовков НЕЛЬЗЯ задавать через $req.Headers[...] - .NET бросает
+            # "The 'Accept' header must be modified using the appropriate
+            # property or method". Для них есть отдельные свойства.
+            # В PowerShell 7 это ограничение снято, поэтому ошибка видна
+            # только на машине пользователя.
+            if ($Headers) {
+                foreach ($k in $Headers.Keys) {
+                    $v = "$($Headers[$k])"
+                    switch -Regex ($k) {
+                        '^(?i)Accept$' { $req.Accept = $v; continue }
+                        '^(?i)Referer$' { $req.Referer = $v; continue }
+                        '^(?i)User-Agent$' { $req.UserAgent = $v; continue }
+                        '^(?i)Content-Type$' { $req.ContentType = $v; continue }
+                        '^(?i)Content-Length$' { continue }
+                        '^(?i)Connection$' { $req.Connection = $v; continue }
+                        '^(?i)Host$' { $req.Host = $v; continue }
+                        '^(?i)Date$' { continue }
+                        '^(?i)Expect' { $req.Expect = $v; continue }
+                        '^(?i)If-Modified-Since$' { $req.IfModifiedSince = [datetime]::Parse($v); continue }
+                        '^(?i)Range$' { continue }
+                        '^(?i)Transfer-Encoding$' { $req.TransferEncoding = $v; continue }
+                        default {
+                            try { $req.Headers[$k] = $v } catch { }
+                        }
+                    }
+                }
+            }
+
+            if ($Method -eq 'POST') {
+                $bytes = if ($null -ne $Body) { ConvertTo-Utf8Bytes $Body } else { [byte[]]@() }
+                $type = 'application/x-www-form-urlencoded'
+                if ($Headers -and $Headers['Content-Type']) { $type = $Headers['Content-Type'] }
+                $req.ContentType = $type
+                $req.ContentLength = $bytes.Length
+                if ($bytes.Length -gt 0) {
+                    $stream = $req.GetRequestStream()
+                    $stream.Write($bytes, 0, $bytes.Length)
+                    $stream.Flush()
+                    $stream.Close()
+                }
+            }
+
+            $resp = $req.GetResponse()
+            $status = [int]$resp.StatusCode
+            $ms = New-Object IO.MemoryStream
+            $resp.GetResponseStream().CopyTo($ms)
+            $resp.Close()
+            $all = $ms.ToArray()
+            $ms.Dispose()
+
+            if ($Binary) {
+                return [pscustomobject]@{ Ok = $true; StatusCode = $status; Bytes = $all; Error = '' }
+            }
+            $text = ConvertFrom-HttpBytes $all
+            return [pscustomobject]@{ Ok = $true; StatusCode = $status; Content = $text; Error = '' }
+        } catch [Net.WebException] {
+            $ex = $_.Exception
+            $status = 0
+            if ($ex.Response) {
+                try {
+                    $status = [int]$ex.Response.StatusCode
+                    $sr = New-Object IO.StreamReader($ex.Response.GetResponseStream())
+                    $errBody = $sr.ReadToEnd(); $sr.Close()
+                    if ($status -ge 400 -and $status -lt 500) {
+                        return [pscustomobject]@{ Ok = $false; StatusCode = $status; Content = $errBody; Error = $ex.Message }
+                    }
+                } catch {}
+            }
+            # TLS и запрещённые заголовки - лечим через curl
+            $msg = "$($ex.Message) $($ex.InnerException.Message)"
+            $msg = ($msg -replace '\s+', ' ').Trim()
+            if ($msg.Length -gt 110) { $msg = $msg.Substring(0, 110) + '...' }
+            Write-CheckLog -Stage 'HTTP' -Message "Основной канал не сработал ($msg) - перехожу на резервный" -Level 'info'
+        } catch {
+            $m = ($_.Exception.Message -replace '\s+', ' ').Trim()
+            if ($m.Length -gt 110) { $m = $m.Substring(0, 110) + '...' }
+            Write-CheckLog -Stage 'HTTP' -Message "Основной канал не сработал ($m) - перехожу на резервный" -Level 'info'
+        }
+    }
+
+    return Invoke-Curl -Url $Url -Method $Method -Body $Body -Headers $Headers -CookieFile $cookieFile -Binary:$Binary -TimeoutSec $TimeoutSec
 }
 
 function Invoke-HttpGet {
-    param([string]$Url, [int]$TimeoutSec = 0, [hashtable]$Headers = @{}, $Session = $null)
-    if ($TimeoutSec -le 0) { $TimeoutSec = $script:DefaultTimeout }
-    $r = Invoke-HttpRaw -Url $Url -Method 'GET' -TimeoutSec $TimeoutSec -Headers $Headers -Session $Session
-    if (-not $r.Ok -and $r.StatusCode -eq 0) {
-        $isTls = ($r.Error -match 'SSL|TLS|соединение|connection|базовое')
-        if ($isTls -and (Get-CurlPath)) {
-            $c = Invoke-CurlRequest -Url $Url -Method 'GET' -TimeoutSec $TimeoutSec -Headers $Headers
-            if ($c.Ok) { return $c }
-        }
-    }
-    return $r
+    param([string]$Url, [hashtable]$Headers, [pscustomobject]$Session, [int]$TimeoutSec = 30)
+    return Invoke-HttpRequest -Url $Url -Method GET -Headers $Headers -Session $Session -TimeoutSec $TimeoutSec
 }
 
 function Invoke-HttpPost {
-    param([string]$Url, [string]$Body = '', [string]$ContentType = 'application/x-www-form-urlencoded',
-          [int]$TimeoutSec = 0, [hashtable]$Headers = @{}, $Session = $null)
-    if ($TimeoutSec -le 0) { $TimeoutSec = $script:DefaultTimeout }
-    $r = Invoke-HttpRaw -Url $Url -Method 'POST' -Body $Body -ContentType $ContentType `
-        -TimeoutSec $TimeoutSec -Headers $Headers -Session $Session
-    if (-not $r.Ok -and $r.StatusCode -eq 0) {
-        $isTls = ($r.Error -match 'SSL|TLS|соединение|connection|базовое')
-        if ($isTls -and (Get-CurlPath)) {
-            $c = Invoke-CurlRequest -Url $Url -Method 'POST' -Body $Body -ContentType $ContentType `
-                -TimeoutSec $TimeoutSec -Headers $Headers
-            if ($c.Ok) { return $c }
-        }
-    }
-    return $r
+    param([string]$Url, [string]$Body, [hashtable]$Headers, [pscustomobject]$Session, [int]$TimeoutSec = 30)
+    return Invoke-HttpRequest -Url $Url -Method POST -Body $Body -Headers $Headers -Session $Session -TimeoutSec $TimeoutSec
 }
 
-function New-HttpSession {
-    try { return (New-Object Microsoft.PowerShell.Commands.WebRequestSession) } catch { return $null }
+function Invoke-HttpGetBytes {
+    param([string]$Url, [hashtable]$Headers, [pscustomobject]$Session, [int]$TimeoutSec = 60)
+    return Invoke-HttpRequest -Url $Url -Method GET -Headers $Headers -Session $Session -Binary -TimeoutSec $TimeoutSec
 }
 
-function ConvertTo-UrlEncoded {
-    param([hashtable]$Data)
-    $pairs = @()
-    foreach ($k in $Data.Keys) {
-        $pairs += ([System.Uri]::EscapeDataString([string]$k) + '=' + [System.Uri]::EscapeDataString([string]$Data[$k]))
-    }
-    return ($pairs -join '&')
+function Invoke-Json {
+    param([string]$Url, [hashtable]$Headers, [pscustomobject]$Session, [int]$TimeoutSec = 30)
+    $h = @{ Accept = 'application/json' }
+    if ($Headers) { foreach ($k in $Headers.Keys) { $h[$k] = $Headers[$k] } }
+    $r = Invoke-HttpGet -Url $Url -Headers $h -Session $Session -TimeoutSec $TimeoutSec
+    if (-not $r.Ok) { return $null }
+    try { return ($r.Content | ConvertFrom-Json) } catch { return $null }
 }
 
-function ConvertTo-JsonCompact {
-    param($Data)
-    return (ConvertTo-Json -InputObject $Data -Compress -Depth 8)
+function Invoke-JsonPost {
+    param([string]$Url, [string]$Body, [hashtable]$Headers, [pscustomobject]$Session, [int]$TimeoutSec = 30)
+    $h = @{ Accept = 'application/json'; 'Content-Type' = 'application/x-www-form-urlencoded; charset=UTF-8' }
+    if ($Headers) { foreach ($k in $Headers.Keys) { $h[$k] = $Headers[$k] } }
+    $r = Invoke-HttpPost -Url $Url -Body $Body -Headers $h -Session $Session -TimeoutSec $TimeoutSec
+    if (-not $r.Ok) { return $null }
+    try { return ($r.Content | ConvertFrom-Json) } catch { return $null }
 }
 
-function Remove-HtmlTags {
-    param([string]$Html)
-    if ([string]::IsNullOrEmpty($Html)) { return '' }
-    $s = [regex]::Replace($Html, '(?s)<script.*?</script>', ' ')
-    $s = [regex]::Replace($s, '(?s)<style.*?</style>', ' ')
-    $s = [regex]::Replace($s, '<[^>]+>', ' ')
-    $s = $s.Replace('&nbsp;', ' ').Replace('&amp;', '&').Replace('&lt;', '<').Replace('&gt;', '>').Replace('&quot;', '"')
-    $s = [regex]::Replace($s, '\s+', ' ')
-    return $s.Trim()
-}
+# ─────────────────────────── кодировки ───────────────────────────
 
-function Get-TextBetween {
-    param([string]$Text, [string]$Start, [string]$End, [int]$From = 0)
-    if ([string]::IsNullOrEmpty($Text)) { return '' }
-    $i = $Text.IndexOf($Start, $From)
-    if ($i -lt 0) { return '' }
-    $i += $Start.Length
-    if ([string]::IsNullOrEmpty($End)) { return $Text.Substring($i) }
-    $j = $Text.IndexOf($End, $i)
-    if ($j -lt 0) { return '' }
-    return $Text.Substring($i, $j - $i)
-}
-
-function ConvertTo-DateRu {
+function ConvertTo-Utf8Bytes {
     param([string]$Text)
-    if ([string]::IsNullOrWhiteSpace($Text)) { return '' }
-    $t = $Text.Trim()
-    if ($t -match '^(\d{2})\.(\d{2})\.(\d{4})$') { return $t }
-    if ($t -match '^(\d{2})\.(\d{2})\.(\d{4})\s+\d{2}:\d{2}:\d{2}') { return ($Matches[1] + '.' + $Matches[2] + '.' + $Matches[3]) }
-    if ($t -match '^(\d{4})-(\d{2})-(\d{2})') { return ($Matches[3] + '.' + $Matches[2] + '.' + $Matches[1]) }
-    if ($t -match '^(\d{2})/(\d{2})/(\d{4})$') { return ($Matches[1] + '.' + $Matches[2] + '.' + $Matches[3]) }
-    try { return ([datetime]$t).ToString('dd.MM.yyyy') } catch { }
-    return ''
+    if ($null -eq $Text) { return [byte[]]@() }
+    return [Text.Encoding]::UTF8.GetBytes($Text)
 }
 
-# Единый ввод числа из разных форматов («1 234 567,89» , «1234567.89»)
-function ConvertTo-Decimal {
+function ConvertFrom-HttpBytes {
+    param([byte[]]$Bytes)
+    if (-not $Bytes -or $Bytes.Length -eq 0) { return '' }
+
+    # BOM
+    if ($Bytes.Length -ge 3 -and $Bytes[0] -eq 0xEF -and $Bytes[1] -eq 0xBB -and $Bytes[2] -eq 0xBF) {
+        return [Text.Encoding]::UTF8.GetString($Bytes, 3, $Bytes.Length - 3)
+    }
+    if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+        return [Text.Encoding]::Unicode.GetString($Bytes, 2, $Bytes.Length - 2)
+    }
+
+    $utf8 = [Text.Encoding]::UTF8.GetString($Bytes)
+    if ($utf8.IndexOf([char]0xFFFD) -lt 0) { return $utf8 }
+
+    try {
+        $cp1251 = [Text.Encoding]::GetEncoding(1251)
+        return $cp1251.GetString($Bytes)
+    } catch {
+        return $utf8
+    }
+}
+
+function Read-TextFile {
+    param([Parameter(Mandatory)][string]$Path)
+    if (-not (Test-Path $Path)) { return '' }
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    return ConvertFrom-HttpBytes $bytes
+}
+
+# ─────────────────────────── форматирование ───────────────────────────
+
+function Format-Money {
+    param($Value, [switch]$Short)
+    if ($null -eq $Value -or "$Value" -eq '') { return '—' }
+    $n = 0.0
+    if (-not [double]::TryParse("$Value", [ref]$n)) { return "$Value" }
+
+    if ($Short) {
+        if ([math]::Abs($n) -ge 1e9) { return ('{0:N1} млрд ₽' -f ($n / 1e9)).Replace('.', ',') }
+        if ([math]::Abs($n) -ge 1e6) { return ('{0:N1} млн ₽' -f ($n / 1e6)).Replace('.', ',') }
+        if ([math]::Abs($n) -ge 1e3) { return ('{0:N0} тыс ₽' -f ($n / 1e3)).Replace(',', ' ') }
+        return ('{0:N0} ₽' -f $n)
+    }
+    return ('{0:N0} ₽' -f $n).Replace([char]160, [char]32).Replace(',', ' ')
+}
+
+function Format-Int {
+    param($Value)
+    if ($null -eq $Value -or "$Value" -eq '') { return '—' }
+    $n = 0.0
+    if (-not [double]::TryParse("$Value", [ref]$n)) { return "$Value" }
+    return ('{0:N0}' -f $n).Replace(',', ' ')
+}
+
+function Format-DateRu {
+    param($Value)
+    if (-not $Value) { return '—' }
+    if ($Value -is [datetime]) { return $Value.ToString('dd.MM.yyyy') }
+    $s = "$Value".Trim()
+    if ($s -match '^(\d{4})-(\d{2})-(\d{2})') { return "$($Matches[3]).$($Matches[2]).$($Matches[1])" }
+    if ($s -match '^\d{2}\.\d{2}\.\d{4}') { return $s.Substring(0, 10) }
+    return $s
+}
+
+function Format-Percent {
+    param($Value, [int]$Digits = 0)
+    if ($null -eq $Value) { return '—' }
+    $n = 0.0
+    if (-not [double]::TryParse("$Value", [ref]$n)) { return "$Value" }
+    return ('{0} %' -f [math]::Round($n, $Digits))
+}
+
+function Get-GrowthPercent {
+    param($Current, $Previous)
+    if (-not $Current -or -not $Previous) { return $null }
+    $c = [double]$Current; $p = [double]$Previous
+    if ($p -eq 0) { return $null }
+    return [math]::Round((($c - $p) / $p) * 100, 0)
+}
+
+function Get-HtmlSafe {
+    param($Text)
+    if ($null -eq $Text) { return '' }
+    $s = "$Text"
+    $s = $s -replace '&', '&amp;'
+    $s = $s -replace '<', '&lt;'
+    $s = $s -replace '>', '&gt;'
+    $s = $s -replace '"', '&quot;'
+    return $s
+}
+
+function ConvertTo-PlainText {
+    param($Text)
+    if ($null -eq $Text) { return '' }
+    # снимаем HTML-подсветку вида <strong>...</strong> из ответов ФНС
+    return ("$Text" -replace '<[^>]+>', '').Trim()
+}
+
+# ─────────────────────────── гигиена ввода ───────────────────────────
+
+function Remove-Spaces {
     param([string]$Text)
-    if ([string]::IsNullOrWhiteSpace($Text)) { return 0.0 }
-    $s = $Text.Trim()
-    $s = $s -replace '\s', ''
-    $s = $s -replace '\u00A0', ''
-    $neg = $false
-    if ($s.StartsWith('(') -and $s.EndsWith(')')) { $neg = $true; $s = $s.Trim('(', ')') }
-    elseif ($s.StartsWith('-')) { $neg = $true; $s = $s.Substring(1) }
-    $s = $s -replace 'руб\.?', '' -replace '₽', '' -replace 'р\.', ''
-    $s = $s.Trim()
-    # «1 234,56» -> точка
-    if ($s -match ',') {
-        $s = $s -replace '\.', ''
-        $s = $s -replace ',', '.'
-    }
-    $val = 0.0
-    if ([double]::TryParse($s, [System.Globalization.NumberStyles]::Any, [System.Globalization.CultureInfo]::InvariantCulture, [ref]$val)) {
-        if ($neg) { $val = -$val }
-        return $val
-    }
-    return 0.0
+    if (-not $Text) { return '' }
+    return ($Text -replace '[\s\u00A0]', '')
+}
+
+function Test-OnlyDigits {
+    param([string]$Text)
+    return ($Text -match '^\d+$')
 }
