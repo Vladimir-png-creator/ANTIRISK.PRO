@@ -1,4 +1,4 @@
-﻿<#
+<#
   launcher.ps1 - веб-форма АНТИРИСК PRO: стартовая страница с поиском и отчёт.
 
   Почему TcpListener, а не HttpListener: на Windows без прав администратора
@@ -22,7 +22,11 @@ param(
     [int]$PortTo = 8820,
     [switch]$NoBrowser,
     [ValidateSet('demo', 'prod', 'off')][string]$FedresursMode = 'demo',
-    [string]$OutDir = ''
+    [string]$OutDir = '',
+    [switch]$Update,
+    [string]$UpdateSource = '',
+    [string]$UpdateUrl = 'https://api.github.com/repos/Vladimir-png-creator/ANTIRISK.PRO/releases/latest',
+    [switch]$NoUpdateCheck
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +40,249 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Forc
 
 $script:Reports = @{}
 $script:Counter = 0
+
+$ScriptVersion = '4.4'
+
+if ($Update) {
+    # Автообновление на старте: сначала сетевой механизм (GitHub), локальная папка - запасной путь.
+    $selfPath = $PSCommandPath
+    if ([string]::IsNullOrEmpty($selfPath)) { $selfPath = (Join-Path $root 'launcher.ps1') }
+    $updateFolder = $(if ([string]::IsNullOrEmpty($UpdateSource)) { Join-Path $root '_update' } else { $UpdateSource })
+    $done = $false
+    if (-not [string]::IsNullOrWhiteSpace($UpdateUrl)) {
+        Write-Host ''
+        Write-Host ('  Проверяю обновления (GitHub): ' + $UpdateUrl) -ForegroundColor DarkGray
+        if (Invoke-GithubUpdate -Url $UpdateUrl) { $done = $true }
+    }
+    if (-not $done) {
+        Write-Host ''
+        Write-Host ('  Проверяю обновления в: ' + $updateFolder) -ForegroundColor DarkGray
+        if (Invoke-LauncherUpdate -SelfPath $selfPath -Folder $updateFolder -CurrentVersion $ScriptVersion) { $done = $true }
+    }
+    if ($done) {
+        Write-Host '  Перезапускаюсь...' -ForegroundColor Green
+        if (Restart-Launcher -SelfPath $selfPath) { exit }
+        Write-Host '  Не удалось перезапуститься - продолжаю работу.' -ForegroundColor Yellow
+    }
+}
+
+# ─────────────────────────── обновление через GitHub Release ───────────────────────────
+
+function Get-PowerShellExePath {
+    if ($env:OS -eq 'Windows_NT') {
+        $winPs = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        if (Test-Path -LiteralPath $winPs) { return $winPs }
+        return 'powershell.exe'
+    }
+    try { return (Get-Process -Id $PID).Path } catch { return 'pwsh' }
+}
+
+function Test-ScriptSyntax {
+    param([string]$Text)
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    try {
+        $errs = $null; $tokens = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($Text, [ref]$tokens, [ref]$errs)
+        return ($errs -eq $null -or $errs.Count -eq 0)
+    } catch { return $false }
+}
+
+function Restart-Launcher {
+    param([string]$SelfPath)
+    if ([string]::IsNullOrEmpty($SelfPath)) { return $false }
+    $exe = Get-PowerShellExePath
+    $argList = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $SelfPath + '"'))
+    if ($Port -gt 0) { $argList += @('-Port', [string]$Port) }
+    if ($NoBrowser) { $argList += '-NoBrowser' }
+    try { Start-Process -FilePath $exe -ArgumentList $argList | Out-Null; return $true } catch { return $false }
+}
+
+function Get-GithubReleaseInfo {
+    <# Опрашивает https://api.github.com/repos/.../releases/latest и возвращает
+       { Ok, Version, Tag, Files, Error }.
+       Version = tag_name без ведущей буквы 'v' (v4.4 -> 4.4).
+       Files = список имён модулей, которые лежат в корне тега.
+       Тихий вызов: сеть недоступна - Ok=false, программу не роняет. #>
+    param([string]$Url)
+    $out = [pscustomobject]@{ Ok = $false; Version = ''; Tag = ''; Files = @(); Error = 'не настроен' }
+    if ([string]::IsNullOrWhiteSpace($Url)) { return $out }
+    if (-not (Get-Command Invoke-HttpGet -ErrorAction SilentlyContinue)) { return $out }
+    try {
+        $r = Invoke-HttpGet -Url $Url -TimeoutSec 15
+        if (-not $r.Ok) { $out.Error = $r.Error; return $out }
+        $out.Ok = $true
+        try { $j = $r.Content | ConvertFrom-Json } catch { $out.Ok = $false; $out.Error = 'некорректный JSON ответа GitHub'; return $out }
+        $tag = [string]$j.tag_name
+        if ([string]::IsNullOrWhiteSpace($tag)) {
+            $out.Ok = $false; $out.Error = 'в ответе нет tag_name'; return $out
+        }
+        $out.Tag = $tag
+        $ver = $tag
+        if ($ver -match '^v(?<num>[0-9])') { $ver = $ver.Substring(1) }
+        $out.Version = $ver
+        $out.Files = @('launcher.ps1','check.ps1','core.ps1','engine.ps1','report.ps1','pdf.ps1','egrul.ps1','nalog.ps1','checko.ps1','fedresurs.ps1','fns_registry.ps1','sanctions.ps1','subject.ps1','bo.ps1','pdf_text.ps1','diagnose.ps1')
+        $out.Error = ''
+    } catch {
+        $out.Ok = $false; $out.Error = $_.Exception.Message
+    }
+    return $out
+}
+
+function Test-RemoteUpdateAvailable {
+    <# Только проверка: есть ли новая версия. Возвращает $true, если сервер новее. #>
+    param([string]$Url)
+    $info = Get-GithubReleaseInfo -Url $Url
+    if (-not $info.Ok -or [string]::IsNullOrWhiteSpace($info.Version)) { return $false }
+    $c = $null; $r = $null
+    try { $c = [version]$ScriptVersion } catch { }
+    try { $r = [version]$info.Version } catch { }
+    return ($c -ne $null -and $r -ne $null -and $r -gt $c)
+}
+
+function Get-RawTagUrl {
+    <# Собирает raw-URL файла по тегу: https://raw.githubusercontent.com/<repo>/<tag>/<file>.
+       Извлекает 'repos/owner/repo' из API-URL релиза. #>
+    param([string]$ApiUrl, [string]$Tag, [string]$FileName)
+    $m = [regex]::Match($ApiUrl, 'repos/(?<repo>[^/]+/[^/]+)/')
+    if (-not $m.Success) { return $null }
+    return 'https://raw.githubusercontent.com/' + $m.Groups['repo'].Value + '/' + $Tag + '/' + $FileName
+}
+
+function Invoke-GithubUpdate {
+    <# Сетевой механизм обновления через GitHub Release + git-тег, пофайлово.
+       Версия берётся из tag_name релиза latest. Файлы качаются по raw-URL с тегом
+       из корня репозитория, делаются резервные .bak и выкобываются рабочие версии.
+       Каждый файл проверяется на синтаксис до замены. #>
+    param([string]$Url)
+    $info = Get-GithubReleaseInfo -Url $Url
+    if (-not $info.Ok) {
+        Write-Host ('  Не удалось получить релиз GitHub: ' + $info.Error) -ForegroundColor Yellow
+        return $false
+    }
+    Write-Host ''
+    Write-Host ('  Релиз: ' + $info.Tag + ' (версия ' + $info.Version + '), файлов: ' + $info.Files.Count) -ForegroundColor DarkGray
+
+    $c = $null; $r = $null
+    try { $c = [version]$ScriptVersion } catch { }
+    try { $r = [version]$info.Version } catch { }
+    if ($c -ne $null -and $r -ne $null -and $r -le $c) {
+        Write-Host '  Версия актуальна, обновление не требуется.' -ForegroundColor Green
+        return $false
+    }
+
+    if ($info.Files.Count -eq 0) {
+        Write-Host '  В релизе нет списка файлов для обновления.' -ForegroundColor Yellow
+        return $false
+    }
+
+    $downloaded = @(); $failed = @()
+    foreach ($name in $info.Files) {
+        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+        $target = Join-Path $root $name
+        $remoteUrl = Get-RawTagUrl -ApiUrl $Url -Tag $info.Tag -FileName $name
+        if ([string]::IsNullOrWhiteSpace($remoteUrl)) {
+            Write-Host ('  Не удалось собрать URL для ' + $name) -ForegroundColor Yellow
+            $failed += $name
+            continue
+        }
+        Write-Host ('  Скачиваю: ' + $name) -ForegroundColor DarkGray
+        $rq = Invoke-HttpGet -Url $remoteUrl -TimeoutSec 30
+        if (-not $rq.Ok) {
+            Write-Host ('    нет ответа: ' + $rq.Error) -ForegroundColor Red
+            $failed += $name
+            continue
+        }
+        if (-not (Test-ScriptSyntax $rq.Content)) {
+            Write-Host ('    не прошёл проверку синтаксиса - не ставлю.') -ForegroundColor Red
+            $failed += $name
+            continue
+        }
+        # резервная копия текущей версии (если файл есть)
+        if (Test-Path -LiteralPath $target) {
+            $backup = $target + '.bak'
+            try { Copy-Item -LiteralPath $target -Destination $backup -Force -ErrorAction Stop }
+            catch { Write-Host ('    не удалось сделать .bak: ' + $_.Exception.Message) -ForegroundColor Yellow }
+        }
+        try {
+            [System.IO.File]::WriteAllText($target, $rq.Content, (New-Object System.Text.UTF8Encoding($true)))
+            $downloaded += $name
+        } catch {
+            Write-Host ('    не удалось записать: ' + $_.Exception.Message) -ForegroundColor Red
+            $failed += $name
+        }
+    }
+
+    Write-Host ''
+    if ($downloaded.Count -gt 0) {
+        Write-Host ('  Обновлено файлов: ' + $downloaded.Count) -ForegroundColor Green
+        Write-Host ('  Версия: ' + $ScriptVersion + ' -> ' + $info.Version) -ForegroundColor Green
+        Write-Host '  Резервные копии (.bak) сохранены рядом с файлами.' -ForegroundColor DarkGray
+    }
+    if ($failed.Count -gt 0) {
+        Write-Host ('  Не удалось обновить: ' + ($failed -join ', ')) -ForegroundColor Red
+    }
+    return ($downloaded.Count -gt 0 -and $failed.Count -eq 0)
+}
+
+function Invoke-LauncherUpdate {
+    param([string]$SelfPath, [string]$Folder, [string]$CurrentVersion, [switch]$Silent)
+
+    if ([string]::IsNullOrEmpty($SelfPath)) {
+        if (-not $Silent) { Write-Host '  Не удалось определить свой файл.' -ForegroundColor Yellow }
+        return $false
+    }
+    if (-not (Test-Path -LiteralPath $Folder)) {
+        if (-not $Silent) { Write-Host ('  Папка обновлений не найдена: ' + $Folder) -ForegroundColor Yellow }
+        return $false
+    }
+    $remoteFile = Join-Path $Folder 'launcher.ps1'
+    if (-not (Test-Path -LiteralPath $remoteFile)) {
+        if (-not $Silent) { Write-Host ('  В папке обновлений нет launcher.ps1') -ForegroundColor Yellow }
+        return $false
+    }
+
+    $remoteText = $null
+    try { $remoteText = [System.IO.File]::ReadAllText($remoteFile) } catch {
+        if (-not $Silent) { Write-Host ('  Не удалось прочитать: ' + $_.Exception.Message) -ForegroundColor Yellow }
+        return $false
+    }
+    $remoteVersion = Get-VersionFromText $remoteText
+    if ([string]::IsNullOrEmpty($remoteVersion)) {
+        if (-not $Silent) { Write-Host '  В новой версии нет строки с номером версии - пропускаю.' -ForegroundColor Yellow }
+        return $false
+    }
+
+    $cur = $null; $rem = $null
+    try { $cur = [version]$CurrentVersion } catch { }
+    try { $rem = [version]$remoteVersion } catch { }
+    if ($cur -ne $null -and $rem -ne $null -and $rem -le $cur) {
+        if (-not $Silent) { Write-Host ('  Версия ' + $CurrentVersion + ' - последняя.') -ForegroundColor Green }
+        return $false
+    }
+    if (-not (Test-ScriptSyntax $remoteText)) {
+        if (-not $Silent) { Write-Host '  Новая версия не прошла проверку синтаксиса - не ставлю.' -ForegroundColor Red }
+        return $false
+    }
+
+    $backup = $SelfPath + '.bak'
+    try {
+        Copy-Item -LiteralPath $SelfPath -Destination $backup -Force -ErrorAction Stop
+        [System.IO.File]::WriteAllText($SelfPath, $remoteText, (New-Object System.Text.UTF8Encoding($true)))
+    } catch {
+        if (-not $Silent) { Write-Host ('  Не удалось записать: ' + $_.Exception.Message) -ForegroundColor Red }
+        return $false
+    }
+    Write-Host ('  Обновлено: ' + $CurrentVersion + ' -> ' + $remoteVersion) -ForegroundColor Green
+    return $true
+}
+
+function Get-VersionFromText {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $null }
+    $m = [regex]::Match($Text, '\$ScriptVersion\s*=\s*[''"]?([0-9]+(?:\.[0-9]+)*)[''"]?')
+    if ($m.Success) { return $m.Groups[1].Value }
+    return $null
+}
 
 # ─────────────────────────── запуск сервера ───────────────────────────
 
@@ -174,6 +421,12 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
   font-size:12px;color:rgba(255,255,255,.6);background:rgba(9,32,53,.42);border-top:1px solid rgba(255,255,255,.10)}
 .foot .sources{display:flex;gap:14px;flex-wrap:wrap}
 .foot b{color:rgba(255,255,255,.82);font-weight:600}
+.foot-links a{color:rgba(255,255,255,.78);text-decoration:none;border-bottom:1px solid rgba(255,255,255,.35);transition:color .16s,border-color .16s}
+.foot-links a:hover{color:#fff;border-color:#fff}
+.foot-links .sep{opacity:.4;margin:0 8px}
+.foot-shutdown{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:8px;padding:7px 16px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer;transition:background .16s,border-color .16s}
+.foot-shutdown:hover{background:rgba(255,255,255,.22);border-color:#fff}
+.foot-shutdown:active{transform:translateY(1px)}
 
 /* прогресс */
 .overlay{position:fixed;inset:0;background:rgba(9,32,53,.72);backdrop-filter:blur(3px);display:none;place-items:center;z-index:50}
@@ -209,7 +462,7 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
   </div>
   <div class="topbar-right">
     <span class="chip dot">Юридические лица · ИП</span>
-    <span class="chip">v 4.3</span>
+    <span class="chip">v __VERSION__</span>
   </div>
 </header>
 
@@ -324,6 +577,16 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
     <span><b>ЕФРСБ</b></span>
     <span><b>Росфинмониторинг</b></span>
   </div>
+  <div class="foot-links"><a href="/legal">Правовая информация</a><span class="sep">·</span><a href="/about">Сведения о продукте</a><span class="sep">·</span><a href="/history">История поиска</a></div>
+  <div class="shutdown">
+    <span class="update-msg" id="updateMsg"></span>
+    <span class="update-confirm" id="updateConfirm" style="display:none">
+      <button type="button" class="foot-shutdown" id="updateGo">Скачать сейчас</button>
+      <button type="button" class="foot-shutdown" id="updateLater">Позже</button>
+    </span>
+    <button type="button" class="foot-shutdown" id="updateBtn">Проверка обновлений</button>
+    <button type="button" class="foot-shutdown" id="shutdownBtn">Завершить работу</button>
+  </div>
   <div>Локальная проверка · данные не покидают ваш компьютер</div>
 </footer>
 
@@ -405,11 +668,76 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
       hint.classList.remove('show');
     });
   });
+
+  var shutdownBtn = document.getElementById('shutdownBtn');
+  if (shutdownBtn) {
+    shutdownBtn.addEventListener('click', function(){
+      if (!confirm('Завершить работу программы?')) { return; }
+      shutdownBtn.disabled = true;
+      shutdownBtn.textContent = 'Завершаю…';
+      var f = document.createElement('form');
+      f.method = 'POST'; f.action = '/shutdown'; f.style.display = 'none';
+      document.body.appendChild(f); f.submit();
+    });
+  }
+
+  // Кнопка «Проверка обновлений»: сначала только проверяем, затем спрашиваем — скачивать ли
+  var updateBtn = document.getElementById('updateBtn');
+  var updateMsg = document.getElementById('updateMsg');
+  var updateConfirm = document.getElementById('updateConfirm');
+  var updateGo = document.getElementById('updateGo');
+  var updateLater = document.getElementById('updateLater');
+  var pendingVersion = null;
+  function applyUpdate(){
+    updateConfirm.style.display = 'none';
+    updateBtn.disabled = true;
+    updateMsg.textContent = 'Доступна версия ' + pendingVersion + '. Скачиваю…';
+    fetch('/update-apply', { method: 'POST' }).then(function(r){ return r.json(); }).then(function(a){
+      if (a.ok) {
+        updateMsg.textContent = 'Обновлено до ' + pendingVersion + '. Перезапускаю…';
+        setTimeout(function(){ location.reload(); }, 2500);
+      } else {
+        updateMsg.textContent = a.error || 'Ошибка обновления.';
+        updateBtn.disabled = false;
+      }
+    }).catch(function(){
+      updateMsg.textContent = 'Сеть недоступна при скачивании обновления.';
+      updateBtn.disabled = false;
+    });
+  }
+  if (updateBtn) {
+    updateBtn.addEventListener('click', function(){
+      updateBtn.disabled = true;
+      updateConfirm.style.display = 'none';
+      updateMsg.textContent = 'Проверяю обновления…';
+      fetch('/update-check', { method: 'POST' }).then(function(r){ return r.json(); }).then(function(j){
+        if (j.ok && j.available) {
+          pendingVersion = j.version;
+          updateMsg.textContent = 'Доступна версия ' + j.version + '. Скачать сейчас?';
+          updateConfirm.style.display = 'inline-flex';
+          updateBtn.disabled = false;
+        } else {
+          updateMsg.textContent = j.ok ? 'Версия актуальна (' + j.current + ').' : (j.error || 'Не удалось проверить.');
+          updateBtn.disabled = false;
+        }
+      }).catch(function(){
+        updateMsg.textContent = 'Сеть недоступна или сервер недоступен.';
+        updateBtn.disabled = false;
+      });
+    });
+    if (updateGo) { updateGo.addEventListener('click', applyUpdate); }
+    if (updateLater) {
+      updateLater.addEventListener('click', function(){
+        updateConfirm.style.display = 'none';
+        updateMsg.textContent = 'Новая версия ' + pendingVersion + ' доступна. Нажмите «Проверка обновлений», чтобы установить её позже.';
+      });
+    }
+  }
 })();
 </script>
 </body>
 </html>
-'@
+'@.Replace('__VERSION__', $ScriptVersion)
 }
 
 # ─────────────────────────── разбор запроса ───────────────────────────
@@ -685,6 +1013,164 @@ $detailsHtml
 "@
 }
 
+# ─────────────────────────── страницы: правовая информация, сведения о продукте ───────────────────────────
+
+function Get-LegalPageHtml {
+    return @'
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — правовая информация</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:"Segoe UI",Tahoma,sans-serif;color:#16202B;
+  background:linear-gradient(172deg,#4CABDA 0%,#2E82BC 46%,#14527E 100%);padding:40px 24px}
+.wrap{max-width:820px;margin:0 auto;background:#fff;border-radius:16px;padding:36px 40px;box-shadow:0 30px 70px -20px rgba(0,0,0,.45)}
+h2{margin:0 0 6px;font-size:21px;color:#1B3A5C}
+.sub{margin:0 0 22px;font-size:13px;color:#5B6B7C}
+.legal p{margin:0 0 14px;font-size:14px;line-height:1.7;color:#333}
+.legal p:last-child{margin-bottom:0}
+.back{display:inline-block;margin-top:24px;padding:11px 24px;border-radius:9px;background:#1B3A5C;color:#fff;text-decoration:none;font-weight:700;font-size:13.5px}
+.back:hover{background:#14375A}
+</style></head><body><div class="wrap">
+<h2>Правовая информация</h2>
+<p class="sub">Условия использования программы «АНТИРИСК PRO»</p>
+<div class="legal">
+<p>Исключительное право на программу «АНТИРИСК PRO» принадлежит Рождественскому Владимиру Анатольевичу.</p>
+<p>Уведомление относится к программе «АНТИРИСК PRO», её собственному исходному коду и документации.</p>
+<p>Без письменного разрешения правообладателя не допускаются копирование, изменение, распространение программы, передача её копий третьим лицам и развёртывание самостоятельных экземпляров, за исключением случаев, предусмотренных законом.</p>
+<p>Обычная работа через предоставленный веб-интерфейс, включая необходимую для неё загрузку файлов браузером, а также сохранение и использование сформированных отчётов разрешены в пределах предоставленного доступа. Доступ к сервису не означает передачу исключительного права на программу.</p>
+<p>Отдельное соглашение с правообладателем может разрешать дополнительные способы использования. Права, предоставленные законом и не допускающие ограничения договором, сохраняются.</p>
+<p>Сторонние библиотеки, шрифты, модели и другие компоненты сохраняют собственные лицензии и указания правообладателей. Настоящее уведомление их не изменяет и не устанавливает исключительных прав на сведения государственных реестров и данные пользователей.</p>
+<p>Проверки и использование полученных сведений допускаются только при наличии законных оснований.</p>
+</div>
+<a class="back" href="/">На главную</a>
+</div></body></html>
+'@
+}
+
+function Get-AboutPageHtml {
+    $ver = 'v ' + $ScriptVersion
+    return @'
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — сведения о продукте</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:"Segoe UI",Tahoma,sans-serif;color:#16202B;
+  background:linear-gradient(172deg,#4CABDA 0%,#2E82BC 46%,#14527E 100%);padding:40px 24px}
+.wrap{max-width:820px;margin:0 auto;background:#fff;border-radius:16px;padding:36px 40px;box-shadow:0 30px 70px -20px rgba(0,0,0,.45)}
+h2{margin:0 0 6px;font-size:21px;color:#1B3A5C}
+.about-ver{font-size:15px;font-weight:800;color:#2E5C8A;margin:18px 0 4px;letter-spacing:.4px}
+.about-ver-sub{font-size:12.5px;color:#7A8A99;margin-bottom:18px}
+.legal p{margin:0 0 14px;font-size:14px;line-height:1.7;color:#333}
+.legal p:last-child{margin-bottom:0}
+h3{padding-top:20px;margin:0 0 8px;font-size:15px;color:#1B3A5C;border-top:1px solid #EEF2F6}
+.back{display:inline-block;margin-top:24px;padding:11px 24px;border-radius:9px;background:#1B3A5C;color:#fff;text-decoration:none;font-weight:700;font-size:13.5px}
+.back:hover{background:#14375A}
+.diag{display:inline-block;margin-top:6px;padding:10px 22px;border-radius:9px;background:#fff;color:#1B3A5C;border:1.5px solid #C2DBEF;text-decoration:none;font-weight:700;font-size:13.5px}
+.diag:hover{background:#F3F7FB}
+.foot{margin-top:16px;font-size:12px;color:#8A98A6;line-height:1.6}
+</style></head><body><div class="wrap">
+<h2>Сведения о продукте</h2>
+<p class="legal">АНТИРИСК PRO — проверка юридических лиц и индивидуальных предпринимателей по публичным российским реестрам: ЕГРЮЛ / ЕГРИП, ФНС, ГИР БО, ФССП, ЕФРСБ, Росфинмониторинг и другие источники. Итог проверки сводится в риск-оценку и отчёт.</p>
+<p class="legal">Всё выполняется локально на этом компьютере. Данные никуда не отправляются: сервер слушает только адрес 127.0.0.1.</p>
+<div class="about-ver">АНТИРИСК PRO</div>
+<div class="about-ver-sub">__VERSION__</div>
+
+<h3>Поддержка</h3>
+<p class="legal">Если возникла ошибка, скачайте диагностику и передайте файл разработчику.</p>
+<p><a class="diag" href="/diagnostic">Скачать диагностику &#8595;</a></p>
+<p class="foot">Диагностика собирает сведения об окружении и открытых данных, без паролей и содержимого отчётов.</p>
+
+<a class="back" href="/">На главную</a>
+</div></body></html>
+'@.Replace('__VERSION__', $ver)
+}
+
+# ─────────────────────────── страница истории поиска ───────────────────────────
+
+function Get-HistoryPageHtml {
+    <# Список веб-отчётов из out\ (report_*.html), последние 14 дней. #>
+    $cutoff = (Get-Date).AddDays(-14)
+    $rows = @()
+    if (Test-Path -LiteralPath $OutDir) {
+        $files = Get-ChildItem -LiteralPath $OutDir -Filter 'report_*.html' -File -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -ge $cutoff } |
+            Sort-Object LastWriteTime -Descending
+        foreach ($f in $files) {
+            $rows += [pscustomobject]@{
+                Stamp = $f.LastWriteTime
+                Name  = $f.Name
+            }
+        }
+    }
+
+    $trHtml = ''
+    if ($rows.Count -eq 0) {
+        $trHtml = '<tr><td colspan="3" class="hist-empty">Отчётов за последние 14 дней нет.</td></tr>'
+    } else {
+        foreach ($row in $rows) {
+            $stamp = $row.Stamp.ToString('dd.MM.yyyy HH:mm')
+            $enc = [uri]::EscapeDataString($row.Name)
+            $trHtml += @'
+<tr data-name="__NAME__">
+  <td class="hist-date">__STAMP__</td>
+  <td class="hist-fio">__NAME__</td>
+  <td class="hist-act"><a class="btn small" href="/report?file=__ENC__">Открыть</a></td>
+</tr>
+'@.Replace('__NAME__', (Get-HtmlSafe [System.IO.Path]::GetFileNameWithoutExtension($row.Name))).Replace('__STAMP__', (Get-HtmlSafe $stamp)).Replace('__ENC__', $enc)
+        }
+    }
+
+    return @'
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — история поиска</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:"Segoe UI",Tahoma,sans-serif;color:#16202B;
+  background:linear-gradient(172deg,#4CABDA 0%,#2E82BC 46%,#14527E 100%);padding:40px 24px}
+.wrap{max-width:860px;margin:0 auto;background:#fff;border-radius:16px;padding:32px 36px;box-shadow:0 30px 70px -20px rgba(0,0,0,.45)}
+h2{margin:0 0 6px;font-size:21px;color:#1B3A5C}
+.sub{margin:0 0 6px;font-size:13px;color:#5B6B7C}
+.search{margin:14px 0 16px;padding:11px 14px;border:1px solid #DCE3EB;border-radius:9px;font-family:inherit;font-size:14px;width:100%;outline:0}
+.search:focus{border-color:#2E7FB8;box-shadow:0 0 0 3px rgba(46,127,184,.14)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-size:11.5px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:#7A8A99;padding:8px 10px;border-bottom:1px solid #EDF1F6}
+td{padding:11px 10px;border-bottom:1px solid #F0F3F7;vertical-align:middle}
+tr:last-child td{border-bottom:0}
+.hist-date{white-space:nowrap;color:#5B6B7C}
+.hist-fio{color:#16202B}
+.hist-empty{text-align:center;color:#8A98A6;padding:26px 10px}
+.hist-act{width:110px}
+a.btn{display:inline-block;padding:8px 18px;border-radius:8px;background:#1B3A5C;color:#fff;text-decoration:none;font-weight:700;font-size:13px;white-space:nowrap}
+a.btn:hover{background:#14375A}
+.back{display:inline-block;margin-top:24px;padding:11px 24px;border-radius:9px;background:#1B3A5C;color:#fff;text-decoration:none;font-weight:700;font-size:13.5px}
+.back:hover{background:#14375A}
+</style></head><body><div class="wrap">
+<h2>История поиска</h2>
+<p class="sub">Сохранённые отчёты за последние 14 дней. Нажмите «Открыть», чтобы посмотреть отчёт.</p>
+<input type="text" id="histSearch" class="search" autocomplete="off" placeholder="Поиск по ИНН или названию…">
+<table class="hist-table">
+<thead><tr><th>Дата и время</th><th>ИНН / организация</th><th style="width:110px"></th></tr></thead>
+<tbody>
+__ROWS__
+</tbody>
+</table>
+<a class="back" href="/">На главную</a>
+</div>
+<script>
+(function(){
+  var inp=document.getElementById('histSearch');
+  if(!inp){return;}
+  var rows=document.querySelectorAll('.hist-table tbody tr');
+  inp.addEventListener('input',function(){
+    var q=inp.value.trim().toLowerCase();
+    for(var i=0;i<rows.length;i++){
+      var name=(rows[i].getAttribute('data-name')||'').toLowerCase();
+      rows[i].style.display=(q==='' || name.indexOf(q)!==-1)?'':'none';
+    }
+  });
+})();
+</script>
+</body></html>
+'@.Replace('__ROWS__', $trHtml)
+}
+
 # ─────────────────────────── обработка запросов ───────────────────────────
 
 function Invoke-CheckRequest {
@@ -738,6 +1224,17 @@ function Invoke-CheckRequest {
         $safeName = ($d.Subject.Inn + '_' + ($d.Subject.ShortName -replace '[^\w\-]', '_'))
         $file = Join-Path $OutDir ("report_$safeName.html")
         [IO.File]::WriteAllText($file, $html, (New-Object Text.UTF8Encoding($false)))
+    } catch { }
+
+    # Автоочистка отчётов старше 14 дней
+    try {
+        $cutoff = (Get-Date).AddDays(-14)
+        Get-ChildItem -LiteralPath $OutDir -Filter 'report_*.html' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $OutDir -Filter 'report_*.pdf' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
     } catch { }
 
     $script:Reports[$id] = [pscustomobject]@{
@@ -794,7 +1291,52 @@ try {
 
                 '^/report$' {
                     $id = if ($req.Query.ContainsKey('id')) { $req.Query['id'] } else { '' }
+                    $download = if ($req.Query.ContainsKey('download')) { $req.Query['download'] } else { '' }
                     $rep = $script:Reports[$id]
+                    if (-not $rep -and $req.Query.ContainsKey('file')) {
+                        # Открытие сохранённого отчёта из истории (out/report_*.html)
+                        $reffile = $req.Query['file']
+                        $cand = Join-Path $OutDir ([System.IO.Path]::GetFileName($reffile))
+                        if (Test-Path -LiteralPath $cand) {
+                            if ($download -eq '1') {
+                                # Скачать PDF отчёта из истории
+                                $pdfPath = [System.IO.Path]::ChangeExtension($cand, '.pdf')
+                                if (-not (Test-Path -LiteralPath $pdfPath)) {
+                                    $ok = Save-HtmlToPdf -HtmlPath $cand -PdfPath $pdfPath -TimeoutSec 60
+                                    if (-not $ok) {
+                                        Send-Html -Client $client -Html (Get-ErrorPageHtml -Message 'PDF не создан: нужен Microsoft Edge или Google Chrome.') 
+                                        break
+                                    }
+                                }
+                                $bytes = [System.IO.File]::ReadAllBytes($pdfPath)
+                                $pdfName = [System.IO.Path]::GetFileName($pdfPath)
+                                Send-Response -Client $client -ContentType 'application/pdf' -Body $bytes `
+                                    -ExtraHeaders @{ 'Content-Disposition' = ('attachment; filename*=UTF-8''''{0}' -f [uri]::EscapeDataString($pdfName)) }
+                                break
+                            }
+                            # Открытие из истории: вставляем панель действий перед </body>, не меняя файл.
+                            # Убираем верхние кнопки «Скачать PDF»/«Новая проверка» (блок .actions), чтобы
+                            # не дублировать нижнюю панель действий.
+                            $bytes = [System.IO.File]::ReadAllBytes($cand)
+                            $html = [System.Text.Encoding]::UTF8.GetString($bytes)
+                            $html = [regex]::Replace($html, '(?is)<div class="actions".*?</div>', '')
+                            if ($html -match '(?i)</body>') {
+                                $s0 = 'display:inline-block;background:#1B3A5C;color:#fff;text-decoration:none;padding:12px 24px;border-radius:9px;font-size:15px;font-weight:600;font-family:Segoe UI,Arial,sans-serif;margin:6px'
+                                $s1 = 'display:inline-block;background:#fff;color:#1B3A5C;border:1.5px solid #C2DBEF;text-decoration:none;padding:12px 24px;border-radius:9px;font-size:15px;font-weight:600;font-family:Segoe UI,Arial,sans-serif;margin:6px'
+                                $efname = [uri]::EscapeDataString([System.IO.Path]::GetFileName($cand))
+                                $panel = '<div style="max-width:720px;margin:28px auto 64px;padding:20px;background:#fff;border:1px solid #E6EBF1;border-radius:12px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,.06)">'
+                                $panel += '<a href="/" style="' + $s1 + '">На главную</a>'
+                                $panel += '<a href="/" style="' + $s0 + '">Проверить заново</a>'
+                                $panel += '<a href="/report?file=' + $efname + '&amp;download=1" style="' + $s1 + '">Скачать PDF</a>'
+                                $panel += '<p style="font-size:12px;color:#666;margin:10px 0 0">Информация могла измениться. «Проверить заново» — актуальная проверка.</p>'
+                                $panel += '</div>'
+                                $html = $html -replace '(?i)</body>', ($panel + '</body>')
+                                $bytes = [System.Text.Encoding]::UTF8.GetBytes($html)
+                            }
+                            Send-Response -Client $client -ContentType 'text/html; charset=utf-8' -Body $bytes
+                            break
+                        }
+                    }
                     if (-not $rep) {
                         Send-Html -Client $client -Html (Get-ErrorPageHtml -Message 'Отчёт не найден или устарел — сервер был перезапущен. Запустите проверку заново.') -Status 404
                     } elseif ($rep.Choice) {
@@ -830,12 +1372,114 @@ try {
                         -ExtraHeaders @{ 'Content-Disposition' = "attachment; filename=`"antirisk_$id.pdf`"" }
                 }
 
+                '^/legal$' {
+                    Send-Html -Client $client -Html (Get-LegalPageHtml)
+                }
+
+                '^/history$' {
+                    Send-Html -Client $client -Html (Get-HistoryPageHtml)
+                }
+
+                '^/about$' {
+                    Send-Html -Client $client -Html (Get-AboutPageHtml)
+                }
+
+                '^/diagnostic$' {
+                    # Скачивание диагностики: запускаем diagnose.ps1 -Web, читаем путь к файлу
+                    $diagPath = Join-Path $root 'diagnose.ps1'
+                    $diagFile = ''
+                    if (Test-Path -LiteralPath $diagPath) {
+                        try {
+                            $li = @(& powershell.exe -NoProfile -ExecutionPolicy Bypass -File $diagPath -Web 2>&1)
+                            for ($idx = $li.Count - 1; $idx -ge 0; $idx--) {
+                                $cand = ([string]$li[$idx]).Trim()
+                                if ($cand -ne '' -and $cand -notlike '$*' -and $cand -notlike '*Ошиб*') { $diagFile = $cand; break }
+                            }
+                        } catch {
+                            $diagFile = ''
+                        }
+                    }
+                    $bytes = $null
+                    if (-not [string]::IsNullOrEmpty($diagFile) -and (Test-Path -LiteralPath $diagFile)) {
+                        try { $bytes = [System.IO.File]::ReadAllBytes($diagFile) } catch { $bytes = $null }
+                        try { Remove-Item -LiteralPath $diagFile -Force -ErrorAction SilentlyContinue } catch { }
+                    }
+                    if ($null -eq $bytes) {
+                        $errText = 'Не удалось собрать диагностику. Запустите diagnose.bat в папке программы и передайте вывод разработчику.'
+                        $bytes = [System.Text.Encoding]::UTF8.GetBytes($errText)
+                    }
+                    $fname = 'ДИАГНОСТИКА_' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.txt'
+                    $cd = 'attachment; filename*=UTF-8''''' + [uri]::EscapeDataString($fname) + ''''
+                    Send-Response -Client $client -ContentType 'text/plain' -Body $bytes `
+                        -ExtraHeaders @{ 'Content-Disposition' = $cd }
+                }
+
                 '^/favicon\.ico$' {
                     Send-Response -Client $client -Status 200 -ContentType 'image/x-icon' -Body ([byte[]]@())
                 }
 
                 '^/exit$' {
                     Send-Html -Client $client -Html '<html><body style="font-family:sans-serif;padding:40px">Сервер остановлен. Окно можно закрыть.</body></html>'
+                    $listener.Stop()
+                    return
+                }
+
+                '^/update-check$' {
+                    # POST: только проверка наличия новой версии на GitHub.
+                    $avail = $false; $ver = ''; $err = ''
+                    try {
+                        $info = Get-GithubReleaseInfo -Url $UpdateUrl
+                        if ($info.Ok -and -not [string]::IsNullOrWhiteSpace($info.Version)) {
+                            $c = $null; $r = $null
+                            try { $c = [version]$ScriptVersion } catch { }
+                            try { $r = [version]$info.Version } catch { }
+                            if ($c -ne $null -and $r -ne $null -and $r -gt $c) {
+                                $avail = $true; $ver = $info.Version
+                            }
+                        } elseif (-not $info.Ok) { $err = $info.Error }
+                    } catch { $err = $_.Exception.Message }
+                    $j = @{ ok = $true; available = $avail; current = $ScriptVersion } 
+                    if ($ver) { $j.version = $ver }
+                    if ($err) { $j.ok = $false; $j.available = $false; $j.error = $err }
+                    Send-Html -Client $client -Html (($j | ConvertTo-Json -Compress))
+                }
+
+                '^/update-apply$' {
+                    # POST: скачивание и применение обновления, затем перезапуск.
+                    $err = ''
+                    $ok = $false
+                    try {
+                        $ok = Invoke-GithubUpdate -Url $UpdateUrl
+                    } catch { $err = $_.Exception.Message }
+                    $j = @{ ok = $ok }
+                    if (-not $ok) { if (-not $err) { $err = 'Не удалось обновить программу.' }; $j.error = $err }
+                    Send-Html -Client $client -Html (($j | ConvertTo-Json -Compress))
+                }
+
+                '^/shutdown$' {
+                    $shutHtml = @'
+<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>АНТИРИСК PRO — работа завершена</title>
+<style>
+body{margin:0;background:#E9F1FA;color:#1A1A1A;font-family:'Segoe UI','Segoe UI Variable',Roboto,Arial,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
+.card{max-width:480px;margin:24px;padding:36px 32px;background:#fff;border-radius:14px;box-shadow:0 6px 18px rgba(0,0,0,.10);text-align:center;border:1px solid #E6EBF1}
+.ico{font-size:52px;line-height:1}
+h1{font-size:22px;margin:16px 0 8px;color:#0F3460}
+p{font-size:15px;color:#555;margin:0 0 22px;line-height:1.5}
+.btn{display:inline-block;background:#0F3460;color:#fff;border:0;border-radius:8px;padding:12px 26px;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer}
+.btn:hover{background:#14406e}
+</style></head>
+<body>
+<div class="card">
+  <div class="ico">&#10004;</div>
+  <h1>Работа программы завершена</h1>
+  <p>Программа «АНТИРИСК PRO» остановлена. Эту вкладку можно закрыть.</p>
+  <button type="button" class="btn" onclick="window.close()">Закрыть вкладку</button>
+</div>
+</body></html>
+'@
+                    Send-Html -Client $client -Html $shutHtml
                     $listener.Stop()
                     return
                 }
