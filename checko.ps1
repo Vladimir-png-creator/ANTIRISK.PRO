@@ -336,8 +336,8 @@ function Get-CheckoReliability {
     return [pscustomobject]@{
         Checked    = $true
         Scale      = if ($null -ne $d.Масштаб) { $d.Масштаб } else { $null }
-        Fins       = if ($d.ФинРиски) { $d.ФинРиски.Уровень } else { $null }
-        Nominal    = if ($d.Номинальность) { $d.Номинальность.Уровень } else { $null }
+        Fins       = if ($d.ФинРиски) { $d.ФинРиски } else { $null }
+        Nominal    = if ($d.Номинальность) { $d.Номинальность } else { $null }
         Balance    = if ($d.Баланс) { $d.Баланс } else { $null }
         Factors    = @($d.Факторы)
     }
