@@ -18,16 +18,33 @@ $ErrorActionPreference = 'Continue'
 $root = $PSScriptRoot
 $script:problems = 0
 
+# Веб-режим: -Web -> не открываем Блокнот, а пишем отчёт в temp-файл и печатаем только путь.
+$webMode = $false
+foreach ($arg in $args) { if ($arg -eq '-Web') { $webMode = $true } }
+
+# Всё, что печатаем, одновременно копим в буфер: в конце сохраним в файл.
+$script:LogLines = New-Object System.Collections.ArrayList
+try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
+
+function Line-Txt {
+    param([string]$Text)
+    [void]$script:LogLines.Add([string]$Text)
+}
+
 function Write-Head {
     param([string]$Text)
     Write-Host ''
     Write-Host "  $Text" -ForegroundColor Cyan
     Write-Host ('  ' + ('-' * 58)) -ForegroundColor DarkGray
+    Line-Txt ''
+    Line-Txt "  $Text"
+    Line-Txt ('  ' + ('-' * 58))
 }
 
 function Write-Ok {
     param([string]$Text)
     Write-Host "  [OK]      $Text" -ForegroundColor Green
+    Line-Txt "  [OK]      $Text"
 }
 
 function Write-Bad {
@@ -35,11 +52,14 @@ function Write-Bad {
     $script:problems++
     Write-Host "  [ПРОБЛЕМА] $Text" -ForegroundColor Red
     if ($Fix) { Write-Host "            -> $Fix" -ForegroundColor Yellow }
+    Line-Txt "  [ПРОБЛЕМА] $Text"
+    if ($Fix) { Line-Txt "            -> $Fix" }
 }
 
 function Write-Info {
     param([string]$Text)
     Write-Host "  [i]       $Text" -ForegroundColor Gray
+    Line-Txt "  [i]       $Text"
 }
 
 Write-Host ''
@@ -232,4 +252,46 @@ if ($script:problems -eq 0) {
 Write-Host ''
 Write-Host '  Пришлите этот вывод, если нужна помощь.' -ForegroundColor Gray
 Write-Host ''
+
+$enc = New-Object System.Text.UTF8Encoding($true)
+$nl = [string][char]13 + [string][char]10
+$reportText = [string]::Join($nl, $script:LogLines.ToArray())
+
+# --- Веб-режим: сохраняем файл в temp и печатаем ТОЛЬКО путь.
+# Вывод перекодируется родителем, поэтому пишем в файл и возвращаем путь;
+# launcher.ps1 читает байты сам и отдаёт как скачивание.
+if ($webMode) {
+    $webPath = ''
+    try {
+        $webDate = (Get-Date).ToString('yyyyMMdd-HHmmss')
+        $webPath = Join-Path ([System.IO.Path]::GetTempPath()) ('diag_' + $webDate + '.txt')
+        [System.IO.File]::WriteAllText($webPath, $reportText, $enc)
+    } catch {
+        $webPath = ''
+    }
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Write-Output $webPath
+    exit 0
+}
+
+# --- Обычный режим: сохраняем в файл, чтобы не копировать из окна вручную
+try {
+    $reportPath = Join-Path $root ('ДИАГНОСТИКА_' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.txt')
+} catch {
+    $reportPath = Join-Path ([System.IO.Path]::GetTempPath()) ('diagnose_' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.txt')
+}
+
+try {
+    [System.IO.File]::WriteAllText($reportPath, $reportText, $enc)
+    Write-Host ''
+    Write-Host ('  Отчёт сохранён: ' + $reportPath) -ForegroundColor White
+    Write-Host '  Сейчас откроется Блокнот с этим отчётом.' -ForegroundColor Gray
+    Write-Host '  Скопируйте его содержимое целиком и пришлите разработчику.' -ForegroundColor Gray
+    Write-Host ''
+    try { Start-Process notepad.exe -ArgumentList ('"' + $reportPath + '"') } catch { }
+} catch {
+    Write-Host ''
+    Write-Host ('  Не удалось сохранить диагностику: ' + $_.Exception.Message) -ForegroundColor Red
+    Write-Host '  Скопируйте вывод выше вручную и пришлите разработчику.' -ForegroundColor Yellow
+}
 
