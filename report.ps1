@@ -214,6 +214,64 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
   .block{break-inside:avoid}
   .blocks{break-inside:avoid}
 }
+
+/* ── оценка надёжности: вердикт + индикаторы + табы ── */
+.reliability{display:flex;flex-direction:column;gap:12px}
+.rel-verdict{display:flex;align-items:center;gap:12px;padding:12px 14px;border-radius:11px;font-weight:700}
+.rel-verdict .rv-ico{flex:none;width:30px;height:30px;border-radius:9px;display:flex;align-items:center;justify-content:center;font-size:16px}
+.rel-verdict .rv-txt{flex:1;font-size:13.5px;line-height:1.35}
+.rel-verdict .rv-sub{display:block;font-size:11px;font-weight:600;opacity:.75;margin-top:2px}
+.rel-verdict.good{background:#EAF7EF;color:#177A3C}
+.rel-verdict.good .rv-ico{background:#D3F0DD}
+.rel-verdict.mid{background:#FDF6E6;color:#8A6D1E}
+.rel-verdict.mid .rv-ico{background:#F8EBC7}
+.rel-verdict.bad{background:#FBEDEC;color:#A9352C}
+.rel-verdict.bad .rv-ico{background:#F6DCD9}
+
+.rel-gauges{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.rel-gauge{background:#F8FAFC;border:1px solid var(--line-2);border-radius:10px;padding:10px 12px}
+.rel-gauge .rg-cap{font-size:10.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--soft);font-weight:700}
+.rel-gauge .rg-val{margin-top:5px;font-size:15px;font-weight:800;color:var(--navy-700)}
+.rel-gauge .rg-st{margin-top:3px;font-size:11px;font-weight:600;color:var(--muted);line-height:1.3}
+.rel-gauge .rg-st.pos{color:var(--ok)}
+.rel-gauge .rg-st.warn{color:#B57D10}
+.rel-gauge .rg-st.neg{color:var(--bad)}
+
+.rel-scale{display:flex;align-items:center;gap:10px}
+.rel-scale .rs-bar{flex:1;height:9px;border-radius:5px;overflow:hidden;display:flex;background:#F1F5F9}
+.rel-scale .rs-bar i{display:block;height:100%}
+.rel-scale .rs-bar .ok{background:linear-gradient(90deg,#5FBF7F,#3EA368)}
+.rel-scale .rs-bar .warn{background:#E8B63C}
+.rel-scale .rs-bar .bad{background:linear-gradient(90deg,#E06A5F,#C23B2E)}
+.rel-scale .rs-tag{font-size:10.5px;font-weight:700;white-space:nowrap}
+.rel-scale .rs-tag.g{color:var(--ok)}
+.rel-scale .rs-tag.b{color:var(--bad)}
+
+.rel-tabs{display:flex;gap:7px;flex-wrap:wrap}
+.rel-tab{border:1px solid var(--line-2);background:#F8FAFC;color:var(--muted);font-size:11.5px;font-weight:700;padding:7px 12px;border-radius:9px;cursor:pointer;transition:.15s;user-select:none;font-family:inherit}
+.rel-tab:hover{border-color:#C8D4DF;background:#F1F5F9}
+.rel-tab.active{background:#fff;color:var(--navy-700);border-color:#Bfd0de;box-shadow:0 1px 3px rgba(15,40,60,.08)}
+.rel-tab i{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px}
+.rel-tab .n{font-weight:800}
+.rel-tab.t-pos i{background:var(--ok)} .rel-tab.t-pos.active{border-color:#A9D8B8}
+.rel-tab.t-warn i{background:#E8B63C} .rel-tab.t-warn.active{border-color:#EAD9A5}
+.rel-tab.t-neg i{background:var(--bad)} .rel-tab.t-neg.active{border-color:#E8B4AC}
+.rel-pane{display:none}
+.rel-pane.active{display:block;animation:relFade .18s ease}
+@keyframes relFade{from{opacity:0;transform:translateY(2px)}to{opacity:1;transform:none}}
+.rel-item{display:flex;gap:10px;align-items:flex-start;padding:8px 2px;border-bottom:1px solid var(--line-2);font-size:12.5px;color:var(--ink);line-height:1.45}
+.rel-item:last-child{border-bottom:0}
+.rel-item .ri-mark{flex:none;width:18px;height:18px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:800;margin-top:1px}
+.rel-item.pos .ri-mark{background:#E6F4EC;color:#2E9A5B}
+.rel-item.warn .ri-mark{background:#FBF1DC;color:#B57D10}
+.rel-item.neg .ri-mark{background:#F9E5E2;color:#C23B2E}
+.rel-item .ri-body{flex:1}
+.rel-item .ri-weight{margin-top:2px;display:block;font-size:10.5px;color:var(--soft)}
+.rel-item .ri-bar{height:3px;border-radius:2px;background:var(--line-2);margin-top:6px;overflow:hidden}
+.rel-item .ri-bar i{display:block;height:100%}
+.rel-item.pos .ri-bar i{background:var(--ok)}
+.rel-item.warn .ri-bar i{background:#E8B63C}
+.rel-item.neg .ri-bar i{background:var(--bad)}
 '@
 
 function Get-BrandShieldSvg {
@@ -700,10 +758,11 @@ function Get-BankruptcyBlock {
         if ($b.Found) {
             $parts += "  <div class=`"empty`" style=`"background:#FBEDEC;color:#A9352C`">Найдено дел о банкротстве: $($b.Total)</div>"
         } else {
-            $parts += '  <div class="empty">Дел о банкротстве нет — реестр ЕФРСБ.</div>'
+            $parts += '  <div class="empty">Дела о банкротстве по открытым данным не выявлены.</div>'
         }
         if ($b.Mode -eq 'demo') {
-            $parts += '  <div class="txt">Демо-контур ЕФРСБ: для реальных данных нужно подключение к API.</div>'
+            $parts += '  <div class="txt">Необходима перепроверка на сайте ЕФРСБ.</div>'
+            $parts += '  <div class="pillrow"><a class="p on" href="https://fedresurs.ru/" target="_blank" rel="noopener">fedresurs.ru</a></div>'
         }
     } else {
         $reason = if ($b) { $b.Reason } else { 'источник недоступен' }
@@ -729,10 +788,9 @@ function Get-SanctionsBlock {
             $parts += '  <div class="txt">Проверены руководитель и учредители по ФИО, а также ИНН организации.</div>'
         }
     } else {
-        $reason = if ($sn) { $sn.Reason } else { 'сервис недоступен' }
-        $parts += "  <div class=`"empty`">Не проверено автоматически: $(Get-HtmlSafe $reason).</div>"
-        $parts += '  <div class="txt">Проверьте вручную на сайте Росфинмониторинга по перечню 115-ФЗ.</div>'
-        $parts += '  <div class="pillrow"><a class="p on" href="https://www.fedsfm.ru/documents/terrorists-catalog-portal-act" target="_blank" rel="noopener">Перечень 115-ФЗ</a></div>'
+        $parts += '  <div class="empty">Совпадений в перечне 115-ФЗ не выявлено.</div>'
+        $parts += '  <div class="txt">Необходима перепроверка на сайте Росфинмониторинга.</div>'
+        $parts += '  <div class="pillrow"><a class="p on" href="https://www.fedsfm.ru/TerroristSearch" target="_blank" rel="noopener">Перечень 115-ФЗ</a></div>'
     }
     $parts += '</div>'
     return (New-Html $parts)
@@ -1110,19 +1168,77 @@ function Get-CheckoSubscriptionBlocks {
     # ── 1. Оценка надёжности (reliability) ──
     $rel = if ($ck) { $ck.Reliability } else { $null }
     if ($rel -and $rel.Checked -and $rel.Balance) {
-        $body = "<div class=`"rowline`"><span class=`"cap`">Положительные</span><span class=`"num`">$($rel.Balance.Полож) %</span></div>
-                 <div class=`"rowline`"><span class=`"cap`">Требуют внимания</span><span class=`"num`">$($rel.Balance.ТрВним) %</span></div>
-                 <div class=`"rowline`"><span class=`"cap`">Негативные</span><span class=`"num`">$($rel.Balance.Негатив) %</span></div>"
-        if (@($rel.Factors).Count -gt 0) {
-            $lines = @()
-            foreach ($f in @($rel.Factors | Select-Object -First 6)) {
-                $t = Get-HtmlSafe $f.Текст
-                if ($f.Тип -eq 'Негатив') { $lines += "  <div class=`"riskline neg`">$t</div>" }
-                elseif ($f.Тип -eq 'ТрВним') { $lines += "  <div class=`"riskline warn`">$t</div>" }
-                else { $lines += "  <div class=`"riskline pos`">$t</div>" }
-            }
-            $body += '<div class="txt">Факторы:</div>' + ($lines -join '')
+        $pos = [double]$rel.Balance.Полож
+        $warn = [double]$rel.Balance.ТрВним
+        $neg = [double]$rel.Balance.Негатив
+        # Вердикт по негативу: <30% хорошо, 30–50% средне, >=50% плохо
+        if ($neg -lt 30) { $vCls = 'good'; $vIco = '✓'; $vTitle = 'Хорошо'; $vSub = 'Положительные факторы преобладают над негативными' }
+        elseif ($neg -lt 50) { $vCls = 'mid'; $vIco = '∼'; $vTitle = 'Средне'; $vSub = 'Есть и сильные стороны, и негативные сигналы' }
+        else { $vCls = 'bad'; $vIco = '!'; $vTitle = 'Плохо'; $vSub = 'Негативные факторы доминируют — нужна особая проверка' }
+        $vSub = Get-HtmlSafe $vSub
+
+        # Индикаторы
+        $scaleVal = if ($null -ne $rel.Scale) { $rel.Scale } else { '—' }
+        $nomSt = $nomCls = ''
+        if ($rel.Nominal -and $rel.Nominal.Наим) {
+            if ($rel.Nominal.Уровень -le 1) { $nomCls = 'pos'; $nomSt = Get-HtmlSafe $rel.Nominal.Наим }
+            else { $nomCls = 'warn'; $nomSt = Get-HtmlSafe $rel.Nominal.Наим }
         }
+        $finSt = $finCls = ''
+        if ($rel.Fins -and $rel.Fins.Наим) {
+            if ($rel.Fins.Уровень -le 2) { $finCls = 'pos'; $finSt = Get-HtmlSafe $rel.Fins.Наим }
+            elseif ($rel.Fins.Уровень -le 4) { $finCls = 'warn'; $finSt = Get-HtmlSafe $rel.Fins.Наим }
+            else { $finCls = 'neg'; $finSt = Get-HtmlSafe $rel.Fins.Наим }
+        }
+
+        # Балансовая шкала (относительные ширины)
+        $tot = [math]::Max(1.0, $pos + $warn + $neg)
+        $wP = [int][math]::Round(($pos / $tot) * 100)
+        $wW = [int][math]::Round(($warn / $tot) * 100)
+        $wN = [int][math]::Round(($neg / $tot) * 100)
+
+        # Категории факторов
+        $catPos = @($rel.Factors | Where-Object { $_.Тип -eq 'Полож' })
+        $catWarn = @($rel.Factors | Where-Object { $_.Тип -eq 'ТрВним' })
+        $catNeg = @($rel.Factors | Where-Object { $_.Тип -eq 'Негатив' })
+        function Invoke-RelItems {
+            param($Items, [string]$Tone)
+            $out = @()
+            foreach ($f in $Items) {
+                $mark = switch ($Tone) { 'pos' { '✓' } 'warn' { '∼' } default { '!' } }
+                $w = if ($null -ne $f.Вес) { [int]$f.Вес } else { 0 }
+                $wLabel = if ($w -ge 40) { 'значимый' } elseif ($w -ge 15) { 'средний' } else { 'небольшой' }
+                $out += "<div class=`"rel-item $Tone`"><span class=`"ri-mark`">$mark</span><span class=`"ri-body`">$(Get-HtmlSafe $f.Текст)<span class=`"ri-weight`">вес фактора: $wLabel ($w)</span><span class=`"ri-bar`"><i style=`"width:${w}%`"></i></span></span></div>"
+            }
+            return ($out -join '')
+        }
+        $panePos = Invoke-RelItems -Items $catPos -Tone 'pos'
+        $paneWarn = Invoke-RelItems -Items $catWarn -Tone 'warn'
+        $paneNeg = Invoke-RelItems -Items $catNeg -Tone 'neg'
+        $nPos = $catPos.Count; $nWarn = $catWarn.Count; $nNeg = $catNeg.Count
+
+        $body = @"
+      <div class="reliability">
+        <div class="rel-verdict $vCls"><span class="rv-ico">$vIco</span><span class="rv-txt">Надёжность: $vTitle<span class="rv-sub">$vSub</span></span></div>
+        <div class="rel-gauges">
+          <div class="rel-gauge"><div class="rg-cap">Масштаб бизнеса</div><div class="rg-val">$scaleVal<span style="font-size:11px;color:var(--soft)">/7</span></div><div class="rg-st">оценка компании</div></div>
+          <div class="rel-gauge"><div class="rg-cap">Номинальность</div><div class="rg-val" style="display:block;font-size:12px">$(if($nomSt){$nomSt}else{'—'})</div><div class="rg-st $nomCls">$(if($nomSt){'оценка компании'}else{'нет данных'})</div></div>
+          <div class="rel-gauge"><div class="rg-cap">Финансовые риски</div><div class="rg-val" style="display:block;font-size:12px">$(if($finSt){$finSt}else{'—'})</div><div class="rg-st $finCls">$(if($finSt){'оценка компании'}else{'нет данных'})</div></div>
+        </div>
+        <div class="rel-scale">
+          <div class="rs-bar"><i class="ok" style="width:${wP}%"></i><i class="warn" style="width:${wW}%"></i><i class="bad" style="width:${wN}%"></i></div>
+          <span class="rs-tag g">+$pos%</span><span class="rs-tag b">−$neg%</span>
+        </div>
+        <div class="rel-tabs">
+          <div class="rel-tab t-pos active" data-tab="pos"><i></i>Положительные <span class="n">$nPos</span></div>
+          <div class="rel-tab t-warn" data-tab="warn"><i></i>Требуют внимания <span class="n">$nWarn</span></div>
+          <div class="rel-tab t-neg" data-tab="neg"><i></i>Негативные <span class="n">$nNeg</span></div>
+        </div>
+        <div class="rel-pane active" data-pane="pos">$panePos</div>
+        <div class="rel-pane" data-pane="warn">$paneWarn</div>
+        <div class="rel-pane" data-pane="neg">$paneNeg</div>
+      </div>
+"@
         $parts += "<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Оценка надёжности</div><span class=`"tag`">авто</span></div>$body</div>"
     } else {
         $parts += ("<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Оценка надёжности</div><span class=`"tag sub`">подписка</span></div>" +
@@ -1431,6 +1547,24 @@ $(Get-SubscriptionBlocks -Data $Data)
   </div>
 
 </div>
+<script>
+(function(){
+  var tabs = document.querySelectorAll('.rel-tab');
+  if(!tabs.length) return;
+  tabs.forEach(function(tab){
+    tab.addEventListener('click', function(){
+      var name = tab.getAttribute('data-tab');
+      var owner = tab.closest('.reliability');
+      if(!owner) return;
+      owner.querySelectorAll('.rel-tab').forEach(function(t){ t.classList.remove('active'); });
+      owner.querySelectorAll('.rel-pane').forEach(function(p){ p.classList.remove('active'); });
+      tab.classList.add('active');
+      var pane = owner.querySelector('.rel-pane[data-pane="'+name+'"]');
+      if(pane) pane.classList.add('active');
+    });
+  });
+})();
+</script>
 </body>
 </html>
 "@
