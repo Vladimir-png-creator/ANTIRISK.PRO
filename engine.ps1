@@ -50,6 +50,8 @@ $script:RiskWeights = @{
     disqualified    = 10   # руководитель дисквалифицирован
     restraint       = 8    # обеспечительные меры ФНС
     sanctions       = 10   # совпадение в перечне 115-ФЗ
+    account_block   = 10   # приостановление операций по счетам (ст.76 НК)
+    fssp_severe     = 8    # ИП: арест / кредитные платежи / взыскание имущ. характера
     arrear_large    = 5    # недоимка свыше 100 тыс. руб.
     arrear_small    = 2    # недоимка до 100 тыс. руб.
     mass_address    = 3    # массовый адрес регистрации
@@ -105,6 +107,52 @@ function Get-RiskAssessment {
             Code = 'sanctions'; Title = 'Совпадение в перечне 115-ФЗ'; Critical = $true
             Detail = $names
             Points = $script:RiskWeights.sanctions
+        }
+        $critical = $true
+    }
+
+    # приостановление операций по счетам (ст.76 НК) — признак из надёжности ЧЕККО
+    $blkFactor = $null
+    $rel = if ($Data.Checko) { $Data.Checko.Reliability } else { $null }
+    if ($rel -and $rel.Checked) {
+        $f1 = $null; $f2 = $null
+        foreach ($f in @($rel.Factors)) {
+            if ($f.Тип -eq 'Негатив') {
+                if ($f.Текст -match 'приостановлени\w+ операций по счет\w*') { $f1 = $f; break }
+                elseif ($f.Текст -match 'блокировк\w+ счет\w*') { $f2 = $f }
+            }
+        }
+        $blkFactor = if ($f1) { $f1 } else { $f2 }
+    }
+    if ($blkFactor) {
+        $findings += [pscustomobject]@{
+            Code = 'account_block'; Title = 'Приостановление операций по счетам (ФНС)'; Critical = $true
+            Detail = (Get-HtmlSafe $blkFactor.Текст).TrimEnd('.')
+            Points = $script:RiskWeights.account_block
+        }
+        $critical = $true
+    }
+
+    # исполнительные производства с предметом «арест», «кредитные платежи»,
+    # «взыскание имущественного характера» — сразу высокий
+    $sevFssp = $null
+    $enf = if ($Data.Checko) { $Data.Checko.Enforcements } else { $null }
+    if ($enf) {
+        foreach ($it in @($enf.Items)) {
+            $subj = if ($it.ПредмИсп) { [string]$it.ПредмИсп } else { '' }
+            if ($subj -match '(?i)арест|кредитн\w* платеж\w*|взыскани\w* имущественного характера') {
+                $sevFssp = $it
+                break
+            }
+        }
+    }
+    if ($sevFssp) {
+        $subj = [string]$sevFssp.ПредмИсп
+        $num = if ($sevFssp.ИспПрНомер) { $sevFssp.ИспПрНомер } else { '' }
+        $findings += [pscustomobject]@{
+            Code = 'fssp_severe'; Title = 'Исполнительные производства (арест/взыскание)'; Critical = $true
+            Detail = ("Предмет: {0}{1}" -f $subj, $(if ($num) { ' — ИП ' + $num } else { '' }))
+            Points = $script:RiskWeights.fssp_severe
         }
         $critical = $true
     }
