@@ -1,4 +1,4 @@
-<#
+﻿<#
   launcher.ps1 - веб-форма АНТИРИСК PRO: стартовая страница с поиском и отчёт.
 
   Почему TcpListener, а не HttpListener: на Windows без прав администратора
@@ -41,7 +41,7 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Forc
 $script:Reports = @{}
 $script:Counter = 0
 
-$ScriptVersion = '4.4'
+$ScriptVersion = '4.5'
 
 if ($Update) {
     # Автообновление на старте: сначала сетевой механизм (GitHub), локальная папка - запасной путь.
