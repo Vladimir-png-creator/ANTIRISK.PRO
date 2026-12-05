@@ -138,12 +138,29 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
 .tag.manual{background:#FDF4E8;color:#A9661A}
 .tag.sub{background:#F1F3F6;color:#7A8896}
 .tag.err{background:#FBEDEC;color:#A9352C}
-.rowline{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line-2);font-size:12.5px;color:var(--ink)}
+.rowline{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--line-2);font-size:12.5px;color:var(--ink)}
 .rowline:last-of-type{border-bottom:0}
-.rowline .cap{font-size:11.5px;color:var(--soft);font-weight:500}
-.rowline .num{font-weight:700;color:var(--navy-700);font-variant-numeric:tabular-nums;white-space:nowrap}
+.rowline .cap{font-size:11.5px;color:var(--soft);font-weight:500;flex:none;padding-top:1px}
+.rowline .num{font-weight:700;color:var(--navy-700);font-variant-numeric:tabular-nums;text-align:right;overflow-wrap:anywhere;word-break:break-word}
 .rowline .bar{flex:1;height:5px;border-radius:3px;background:#EDF2F6;margin:0 12px;overflow:hidden}
 .rowline .bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#4FA9D6,#2E7FB8)}
+.details{margin-top:10px;font-size:12.5px}
+.details summary{cursor:pointer;list-style:none;color:var(--blue-500);font-weight:700;font-size:12.5px;letter-spacing:.2px;user-select:none}
+.details summary::-webkit-details-marker{display:none}
+.details summary::before{content:'▸ ';color:var(--blue-500)}
+.details[open] summary::before{content:'▾ '}
+.details .dlist{margin-top:8px;border:1px solid var(--line-2);border-radius:8px;padding:6px 12px;background:#FAFCFE}
+.details .drow{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line-2);font-size:12px}
+.details .drow:last-child{border-bottom:0}
+.details .dk{color:var(--soft);flex:none;padding-top:1px}
+.details .dv{font-weight:600;color:var(--ink);text-align:right;overflow-wrap:anywhere;word-break:break-word}
+.details .dtable{overflow-x:auto}
+.details table.dt{width:100%;border-collapse:collapse;font-size:11.5px;min-width:520px}
+.details .dt th{text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.4px;color:var(--soft);font-weight:700;padding:5px 8px;border-bottom:1px solid var(--line-2)}
+.details .dt td{padding:6px 8px;border-bottom:1px solid var(--line-2);color:var(--ink);vertical-align:top}
+.details .dt tr:last-child td{border-bottom:0}
+.details .dt td:last-child,.details .dt th:last-child{text-align:right;white-space:nowrap}
+.details .dt td:first-child,.details .dt td:nth-child(2){white-space:nowrap}
 .pillrow{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
 .p{font-size:11px;font-weight:600;padding:3px 9px;border-radius:999px;background:#F1F5F9;color:var(--muted);border:1px solid transparent;text-decoration:none}
 .p.on{background:var(--blue-100);color:var(--blue-600);border-color:#CFE4F1}
@@ -752,6 +769,18 @@ function Get-RestraintBlock {
     if ($rm -and $rm.Checked) {
         if ($rm.Found) {
             $parts += "  <div class=`"empty`" style=`"background:#FBEDEC;color:#A9352C`">Записей в реестре: $($rm.Count). Имущество или счета могут быть под арестом.</div>"
+            $recs = @($rm.Records)
+            if ($recs.Count -gt 0) {
+                $trs = @()
+                foreach ($rec in $recs) {
+                    $name = Get-HtmlSafe $rec.ASSET_NAME
+                    $reason = Get-HtmlSafe $rec.STOP_REASON
+                    $sdate = if ($rec.STOP_DATE) { ([string]$rec.STOP_DATE).Trim(' 00:00:00') } else { '—' }
+                    $cdate = if ($rec.CNCL_DATE) { ([string]$rec.CNCL_DATE).Trim(' 00:00:00') } else { '—' }
+                    $trs += "    <tr><td>$name</td><td>$sdate</td><td>$reason</td><td>$cdate</td></tr>"
+                }
+                $parts += "  <details class=`"details`"><summary>Подробно ($($recs.Count))</summary><div class=`"dlist dtable`"><table class=`"dt`"><thead><tr><th>Имущество/счёт</th><th>Начало ареста</th><th>Основание</th><th>Снятие</th></tr></thead><tbody>" + ($trs -join "`n") + "</tbody></table></div></details>"
+            }
         } else {
             $parts += '  <div class="empty">Записей нет — реестр обеспечительных мер.</div>'
         }
@@ -959,14 +988,31 @@ function Get-ManualSection {
         if ($fs) {
             $cnt = $fs.Count
             $sumn = Format-Money $fs.Sum -Short
+            $remn = Format-Money $fs.Remaining -Short
+            $details = ''
+            $items = @($fs.Items)
+            if ($items.Count -gt 0) {
+                $trs = @()
+                foreach ($it in $items) {
+                    $num = Get-HtmlSafe $it.ИспПрНомер
+                    $d = if ($it.ИспПрДата) { Get-HtmlSafe $it.ИспПрДата } else { '—' }
+                    $subj = Get-HtmlSafe $it.ПредмИсп
+                    $sum = if ($null -ne $it.СумДолг) { Format-Money $it.СумДолг -Short } else { '—' }
+                    $ost = if ($null -ne $it.ОстЗадолж) { Format-Money $it.ОстЗадолж -Short } else { '—' }
+                    $trs += "    <tr><td>$num</td><td>$d</td><td>$subj</td><td>$sum</td><td>$ost</td></tr>"
+                }
+                $details = "  <details class=`"details`"><summary>Подробно ($cnt)</summary><div class=`"dlist dtable`"><table class=`"dt`"><thead><tr><th>Номер</th><th>Дата</th><th>Предмет</th><th>Сумма долга</th><th>Остаток</th></tr></thead><tbody>`n$($trs -join "`n")`n</tbody></table></div></details>"
+            }
             $parts += @"
 <div class="manual-block">
   <div class="bh"><div class="bt">Исполнительные производства (ФССП)</div><span class="tag">авто</span></div>
   <div class="rowline"><span class="cap">Производств</span><span class="num">$cnt</span></div>
   <div class="rowline"><span class="cap">Сумма долгов</span><span class="num">$sumn</span></div>
+  <div class="rowline"><span class="cap">Остаток задолженности</span><span class="num">$remn</span></div>
   <div class="pillrow">
     <a class="p on" href="https://fssp.gov.ru/iss/ip" target="_blank" rel="noopener">fssp.gov.ru</a>
   </div>
+$details
 </div>
 "@
         } else {
@@ -1146,18 +1192,36 @@ function Get-CheckoSubscriptionBlocks {
                    "<div class=`"sub-required`"><span class=`"lock`">$lock Сведения не получены — требуется платная подписка</span></div></div>")
     }
 
-    # ── 5. История участников (timeline) ──
-    $tl = if ($ck) { $ck.Timeline } else { $null }
-    if ($tl -and $tl.Checked -and $tl.Count -gt 0) {
-        $tls = @()
-        foreach ($e in @($tl.Items | Select-Object -First 6)) {
-            $d = if ($e.Date) { $e.Date } else { '' }
-            $t = Get-HtmlSafe $e.Event
-            $tls += "  <div class=`"hrow`"><span class=`"hdate`">$d</span><span class=`"htext`">$t</span></div>"
+    # ── 5. Приостановление операций по счетам (reliability: фактор-негатив) ──
+    # Бесплатный API ЧЕККО не отдаёт отдельный список решений по ст.76 НК.
+    # Признак «есть приостановление операций» берём из текстового фактора
+    # надёжности (/reliability): негативный фактор про приостановление или
+    # блокировку счетов. Детали решений — только на сайте ФНС (кнопка).
+    $blkFactor = $null
+    if ($rel -and $rel.Checked) {
+        # Сначала точный фактор «приостановление операций по счетам» (ст.76 НК),
+        # затем общий «блокировка счетов».
+        $f1 = $null; $f2 = $null
+        foreach ($f in @($rel.Factors)) {
+            if ($f.Тип -eq 'Негатив') {
+                if ($f.Текст -match 'приостановлени\w+ операций по счет\w*') { $f1 = $f; break }
+                elseif ($f.Текст -match 'блокировк\w+ счет\w*') { $f2 = $f }
+            }
         }
-        $parts += "<div class=`"block`"><div class=`"bh`"><div class=`"bt`">История участников и изменений</div><span class=`"tag`">авто</span></div>$($tls -join '')</div>"
+        $blkFactor = if ($f1) { $f1 } else { $f2 }
+    }
+    if ($rel -and $rel.Checked) {
+        if ($blkFactor) {
+            $ftext = (Get-HtmlSafe $blkFactor.Текст).TrimEnd('.')
+            $parts += ("<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Приостановление операций по счетам</div><span class=`"tag`">авто</span></div>" +
+                       "<div class=`"empty`" style=`"background:#FBEDEC;color:#A9352C`">Имеются решения ФНС о приостановлении операций по расчетным счетам: $ftext.</div>" +
+                       "<div class=`"pillrow`"><a class=`"p on`" href=`"https://service.nalog.ru/bi.do?amp&amp&amp&amp&ysclid=mxaeanotz4529537578`" target=`"_blank`" rel=`"noopener`">Подробно на сайте ФНС</a></div></div>")
+        } else {
+            $parts += ("<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Приостановление операций по счетам</div><span class=`"tag`">авто</span></div>" +
+                       "<div class=`"empty`">Решения ФНС о приостановлении операций по расчетным счетам отсутствуют.</div></div>")
+        }
     } else {
-        $parts += ("<div class=`"block`"><div class=`"bh`"><div class=`"bt`">История участников</div><span class=`"tag sub`">подписка</span></div>" +
+        $parts += ("<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Приостановление операций по счетам</div><span class=`"tag sub`">подписка</span></div>" +
                    "<div class=`"sub-required`"><span class=`"lock`">$lock Сведения не получены — требуется платная подписка</span></div></div>")
     }
 
@@ -1340,12 +1404,10 @@ $(Get-AutoBlocks -Data $Data)
   </div>
 
   <div class="section">
-    <div class="sec-title">Требует вашей проверки</div>
 $(Get-ManualSection -Data $Data)
   </div>
 
   <div class="section">
-    <div class="sec-title">Расширенные сведения</div>
 $(Get-SubscriptionBlocks -Data $Data)
   </div>
 
