@@ -41,7 +41,7 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Forc
 $script:Reports = @{}
 $script:Counter = 0
 
-$ScriptVersion = '4.5'
+$ScriptVersion = '4.5.1'
 
 if ($Update) {
     # Автообновление на старте: сначала сетевой механизм (GitHub), локальная папка - запасной путь.
