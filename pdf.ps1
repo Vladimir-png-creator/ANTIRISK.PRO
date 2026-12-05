@@ -51,6 +51,24 @@ function Save-HtmlToPdf {
 
     $htmlFull = (Resolve-Path $HtmlPath).Path
     $pdfFull = if (Test-Path $PdfPath) { (Resolve-Path $PdfPath).Path } else { [IO.Path]::GetFullPath($PdfPath) }
+
+    # Отчёт содержит свёрнутые таблицы «Подробно» (<details>). Закрытый <details>
+    # headless-браузер в PDF НЕ печатает (это проверено), поэтому перед печатью
+    # готовим временную копию HTML с раскрытыми <details>. Исходный файл не трогаем —
+    # в браузере таблицы остаются свёрнутыми и открываются кликом по «Подробно».
+    $printHtml = $htmlFull
+    $tempHtml = $null
+    try {
+        $raw = [IO.File]::ReadAllText($htmlFull)
+        if ($raw -match '<details class="details">') {
+            $tempHtml = Join-Path ([IO.Path]::GetTempPath()) ('antirisk_print_' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.html')
+            $expanded = $raw -replace '<details class="details">', '<details class="details" open>'
+            [IO.File]::WriteAllText($tempHtml, $expanded, (New-Object Text.UTF8Encoding($false)))
+            $printHtml = $tempHtml
+        }
+    } catch {
+        $printHtml = $htmlFull
+    }
     $pdfDir = Split-Path -Parent $pdfFull
     if ($pdfDir -and -not (Test-Path $pdfDir)) { New-Item -ItemType Directory -Path $pdfDir -Force | Out-Null }
     if (Test-Path $pdfFull) { Remove-Item -LiteralPath $pdfFull -Force -ErrorAction SilentlyContinue }
@@ -58,7 +76,7 @@ function Save-HtmlToPdf {
     # ВАЖНО: ([Uri]$path).AbsoluteUri в PowerShell 7 для локального пути
     # отдаёт пустую строку, и браузер открывает стартовую страницу вместо отчёта.
     # Собираем file:/// вручную.
-    $uri = 'file:///' + ($htmlFull -replace '\\', '/')
+    $uri = 'file:///' + ($printHtml -replace '\\', '/')
     # временный профиль, чтобы не конфликтовать с запущенным браузером пользователя
     $profile = Join-Path ([IO.Path]::GetTempPath()) ('antirisk_pdf_' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 
@@ -101,6 +119,9 @@ function Save-HtmlToPdf {
         if (Test-Path $profile) {
             Start-Sleep -Milliseconds 400
             Remove-Item -LiteralPath $profile -Recurse -Force -ErrorAction SilentlyContinue
+        }
+        if ($tempHtml -and (Test-Path -LiteralPath $tempHtml)) {
+            Remove-Item -LiteralPath $tempHtml -Force -ErrorAction SilentlyContinue
         }
     }
 

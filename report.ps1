@@ -49,12 +49,12 @@ body{margin:0;font-family:var(--font);color:var(--ink);background:var(--bg);font
 .lh-right{position:relative;z-index:2;display:flex;align-items:center;gap:14px}
 .lh-meta{text-align:right;font-size:11.5px;color:rgba(255,255,255,.8);line-height:1.45}
 .lh-meta b{display:block;font-size:12.5px;color:#fff;font-weight:700;letter-spacing:.2px}
-.risk-pill{display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;background:#fff;color:var(--navy-700);
+.risk-pill{display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;background:#fff;color:#fff;
   font-size:12px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;box-shadow:0 6px 18px -8px rgba(6,28,48,.55);white-space:nowrap}
-.risk-pill i{width:8px;height:8px;border-radius:50%}
-.risk-low i{background:var(--ok);box-shadow:0 0 0 3px rgba(30,158,106,.2)}
-.risk-medium i{background:var(--warn);box-shadow:0 0 0 3px rgba(217,131,36,.22)}
-.risk-high i{background:var(--bad);box-shadow:0 0 0 3px rgba(200,69,59,.22)}
+.risk-pill i{width:8px;height:8px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.28)}
+.risk-pill.risk-low{background:var(--ok)}
+.risk-pill.risk-medium{background:var(--warn)}
+.risk-pill.risk-high{background:var(--bad)}
 
 .company{padding:26px 34px 22px}
 .company-top{display:flex;align-items:flex-start;justify-content:space-between;gap:22px;flex-wrap:wrap}
@@ -102,7 +102,7 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
 /* риски */
 .risk-box{border:1px solid var(--line);border-radius:12px;overflow:hidden}
 .risk-head{display:flex;align-items:center;gap:12px;padding:14px 18px;background:#F7FAFC;border-bottom:1px solid var(--line-2)}
-.risk-head .lvl{font-size:26px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;padding:8px 18px;border-radius:8px;display:inline-block;line-height:1.1}
+.risk-head .lvl{font-size:52px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;padding:14px 28px;border-radius:10px;display:inline-block;line-height:1.1}
 .risk-head .lvl.low{color:#0B5C2E;background:#DDF2E5;border:2px solid #7FC79A}
 .risk-head .lvl.medium{color:#7A4A00;background:#FBE8C6;border:2px solid #E3AC5A}
 .risk-head .lvl.high{color:#7A1212;background:#FBD9D7;border:2px solid #E58B84}
@@ -207,12 +207,28 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
   .company,.section,.letterhead,.legend,.rfoot{padding-left:18px;padding-right:18px}
   h1{font-size:24px}
 }
+@page{size:A4;margin:12mm 10mm}
 @media print{
-  body{background:#fff}
-  .sheet{box-shadow:none;max-width:none}
+  html,body{background:#fff}
+  body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  .sheet{box-shadow:none;max-width:none;background:#fff}
   .actions{display:none!important}
+  .letterhead{break-inside:avoid}
+  .company{break-inside:avoid}
+  .sec-title{break-inside:avoid}
+  .summary{break-inside:avoid}
+  .risk-box{break-inside:avoid}
   .block{break-inside:avoid}
-  .blocks{break-inside:avoid}
+  .metric{break-inside:avoid}
+  .req-row{break-inside:avoid}
+  .rowline{break-inside:avoid}
+  .rel-verdict,.rel-gauge{break-inside:avoid}
+  .manual-block{break-inside:avoid}
+  .relrow{break-inside:avoid}
+  /* на печати карточки сетки идут одна под другой и свободно перетекают на новую
+     страницу по одной (а не всем большим grid-контейнером), поэтому страница
+     заполняется равномерно без больших пустых хвостов */
+  .blocks,.metrics,.req,.reliability{display:block}
 }
 
 /* ── оценка надёжности: вердикт + индикаторы + табы ── */
@@ -856,29 +872,62 @@ function Get-LeaseBlock {
     $parts = @()
     $parts += '<div class="block">'
     $parts += '  <div class="bh"><div class="bt">Существенные факты и лизинг</div><span class="tag">авто</span></div>'
+
+    # Вспомогательная функция: классификация по типу события. «Прекращение договора» ->
+    # завершённый договор, «Заключение»/«Изменение» -> действующий. Считаем по событиям
+    # (публикациям), а не по уникальным договорам.
+    $items = @()
+    $total = 0
+    $lease = 0
+
     # Лизинг и существенные факты берём из Федресурса (ЕФРСФДЮЛ) через ЧЕККО —
     # в нём есть публикации организаций, включая договоры лизинга. Прежний путь
     # (API ЕФРСБ напрямую) оставляем как запасной.
     if ($ckFed -and $ckFed.Checked) {
-        $parts += "  <div class=`"rowline`"><span class=`"cap`">Всего публикаций</span><span class=`"num`">$($ckFed.Total)</span></div>"
-        $parts += "  <div class=`"rowline`"><span class=`"cap`">Из них о лизинге</span><span class=`"num`">$($ckFed.Lease)</span></div>"
-        if ($ckFed.Total -eq 0) {
-            $parts += '  <div class="txt">Публикаций о существенных фактах не найдено.</div>'
-        } elseif ($ckFed.Lease -gt 0) {
-            foreach ($it in @($ckFed.Items | Where-Object { $_.IsLease } | Select-Object -First 5)) {
-                $t = Get-HtmlSafe $(if ($it.TypeName) { $it.TypeName } elseif ($it.Type) { $it.Type } else { 'Лизинг' })
-                $parts += "  <div class=`"txt`">$t" + $(if ($it.Date) { " — $($it.Date)" } else { '' }) + '</div>'
-            }
-        }
+        $total = if ($null -ne $ckFed.Total) { [int]$ckFed.Total } else { 0 }
+        $lease = if ($null -ne $ckFed.Lease) { [int]$ckFed.Lease } else { 0 }
+        $items = @($ckFed.Items)
     } elseif ($lf -and $lf.Available) {
-        $parts += "  <div class=`"rowline`"><span class=`"cap`">Всего публикаций</span><span class=`"num`">$($lf.Total)</span></div>"
-        $parts += "  <div class=`"rowline`"><span class=`"cap`">Из них о лизинге</span><span class=`"num`">$($lf.Lease)</span></div>"
-        if ($lf.Total -eq 0) {
-            $parts += '  <div class="txt">Публикаций о существенных фактах не найдено.</div>'
+        $total = if ($null -ne $lf.Total) { [int]$lf.Total } else { 0 }
+        $lease = if ($null -ne $lf.Lease) { [int]$lf.Lease } else { 0 }
+        $items = @($lf.Items)
+    }
+
+    if ($ckFed -and $ckFed.Checked -or ($lf -and $lf.Available)) {
+        # Лизинговые публикации: сообщения о договорах финансовой аренды.
+        $leaseItems = @($items | Where-Object {
+            $_.IsLease -or ($_.TypeName -match 'лизинг') -or ($_.Type -match 'лизинг') -or ($_.Message -match 'лизинг') -or ($_.Category -match 'лизинг')
+        })
+
+        # Договор лизинга = событие «Заключение договора финансовой аренды» (ЧЕККО
+        # считает по ним число договоров). Изменения и прекращения — те же договоры.
+        $concluded = @($leaseItems | Where-Object {
+            ($_.TypeName -match 'Заключение') -or ($_.Type -match '^FinancialLease') -or ($_.Message -match 'Заключение')
+        })
+        $stopped = @($leaseItems | Where-Object {
+            $_.IsStopped -or ($_.TypeName -match 'Прекращен') -or ($_.Message -match 'Прекращен')
+        })
+
+        $leaseTotal = $concluded.Count           # договоров лизинга (заключений)
+        $leaseActive = [Math]::Max(0, $leaseTotal - $stopped.Count)  # действующих
+
+        $parts += "  <div class=`"rowline`"><span class=`"cap`">Всего публикаций на Федресурсе</span><span class=`"num`">$total</span></div>"
+        $parts += "  <div class=`"rowline`"><span class=`"cap`">Договоров лизинга</span><span class=`"num`">$leaseTotal</span></div>"
+        $parts += "  <div class=`"rowline`"><span class=`"cap`">Действующие договоры</span><span class=`"num`">$leaseActive</span></div>"
+        if ($stopped.Count -gt 0) {
+            $parts += "  <div class=`"rowline`"><span class=`"cap`">Сообщений о прекращении</span><span class=`"num`" style=`"color:#A9352C;font-weight:700`">$($stopped.Count)</span></div>"
+            $parts += '  <div class="txt" style="color:#A9352C">Есть прекращение договора лизинга. Требует проверки: плановое завершение или расторжение (критично) определяет пользователь на сайте источника.</div>'
+        } else {
+            $parts += "  <div class=`"rowline`"><span class=`"cap`">Сообщений о прекращении</span><span class=`"num`">$($stopped.Count)</span></div>"
         }
+
+        # Полная проверка договоров — на сайте Федресурса (по нему ЧЕККО считает
+        # публикации; в деталях виден лизингодатель, срок, предмет, основание).
+        $parts += '  <div class="pillrow"><a class="p on" href="https://fedresurs.ru/" target="_blank" rel="noopener">fedresurs.ru</a></div>'
     } else {
         $parts += '  <div class="empty">Публикации о существенных фактах и лизинге отсутствуют либо источник временно недоступен.</div>'
     }
+
     $parts += '</div>'
     return (New-Html $parts)
 }
@@ -1267,19 +1316,36 @@ function Get-CheckoSubscriptionBlocks {
     if ($comp -and @($comp.Relations).Count -gt 0) {
         $rows = @()
         foreach ($r in @($comp.Relations | Select-Object -First 12)) {
-            $nm = Get-HtmlSafe $(if ($r.НаимСокр) { $r.НаимСокр } else { $r.НаимПолн })
-            $inn = Get-HtmlSafe $r.ИНН
-            $ogrn = Get-HtmlSafe $r.ОГРН
+            # ИП (элемент с ОГРНИП) или организация (ОГРН)
+            if ($r.ОГРНИП) {
+                $nm = Get-HtmlSafe $(if ($r.ФИО) { $r.ФИО } else { $r.НаимСокр })
+                $inn = Get-HtmlSafe $r.ИНН
+                $ogrn = Get-HtmlSafe $r.ОГРНИП
+            } else {
+                $nm = Get-HtmlSafe $(if ($r.НаимСокр) { $r.НаимСокр } else { $r.НаимПолн })
+                $inn = Get-HtmlSafe $r.ИНН
+                $ogrn = Get-HtmlSafe $r.ОГРН
+            }
             $st = "$($r.Статус)"
             $statusLine = ''
             if ($st) {
-                if ($st -match 'ликвидир|прекращ') {
-                    $statusLine = "  <div class=`"relsub`" style=`"color:#A9352C`">Ликвидировано" + $(if ($r.ДатаЛикв) { " — $($r.ДатаЛикв)" } else { '' }) + '</div>'
+                if ($st -match 'ликвидир|прекращ|не действ') {
+                    $dtext = $null
+                    if ($r.ДатаЛикв) { $dtext = $r.ДатаЛикв }
+                    elseif ($r.ДатаПрекращ) { $dtext = $r.ДатаПрекращ }
+                    $statusLine = "  <div class=`"relsub`" style=`"color:#A9352C`">Ликвидировано" + $(if ($dtext) { " — $dtext" } else { '' }) + '</div>'
                 } else {
                     $statusLine = "  <div class=`"relsub`">Статус: $st</div>"
                 }
             }
-            $rows += "<div class=`"relrow`"><div class=`"relname`">$nm</div><div class=`"relmeta`">ИНН $inn · ОГРН $ogrn</div>$statusLine</div>"
+            if ($r.ОГРНИП) {
+                # ИП: показываем тип, ИНН и ОГРНИП
+                $meta = "ИНН $inn"
+                if ($ogrn) { $meta += " · $ogrn" }
+                $rows += "<div class=`"relrow`"><div class=`"relname`">$nm</div><div class=`"relmeta`">$meta</div>$statusLine</div>"
+            } else {
+                $rows += "<div class=`"relrow`"><div class=`"relname`">$nm</div><div class=`"relmeta`">ИНН $inn · ОГРН $ogrn</div>$statusLine</div>"
+            }
         }
         $body = ($rows -join '')
         $parts += "<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Связанные компании</div><span class=`"tag`">авто</span></div>$body</div>"
@@ -1541,7 +1607,7 @@ $(Get-SubscriptionBlocks -Data $Data)
       Категория риска определена по открытым источникам и требует подтверждения специалистом.
     </div>
     <div>
-      <b>АНТИРИСК PRO</b> · v 4.3<br>
+      <b>АНТИРИСК PRO</b> · v 4.5.2<br>
       Проверка выполнена локально
     </div>
   </div>

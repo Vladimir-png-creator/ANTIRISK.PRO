@@ -148,6 +148,41 @@ function Get-CheckoCompany {
     $d = Invoke-Checko -Method 'company' -Params $p -Session $Session
     if (-not $d) { return $null }
 
+    # Связанные организации: прямые связи из карточки (СвязУпрОрг/СвязУчред) +
+    # связи через руководителей и учредителей (их собственные Руковод/Учред/ИП),
+    # чтобы показывать аффилированность по руководителю/учредителю (включая ИП).
+    $rel = @()
+    $myselfOgrn = "$($d.ОГРН)"
+    $seen = @{}
+    foreach ($r in @($d.СвязУпрОрг) + @($d.СвязУчред)) {
+        $key = "$($r.ОГРН)|$($r.ИНН)"
+        if (-not $seen[$key]) {
+            $seen[$key] = $true
+            $rel += $r
+        }
+    }
+    foreach ($h in @($d.Руковод) + @($d.Учред.ФЛ)) {
+        $pinn = "$($h.ИНН)"
+        if (-not $pinn) { continue }
+        $pp = Get-CheckoPerson -Inn $pinn -Session $Session
+        if (-not $pp) { continue }
+        foreach ($grp in @($pp.Gov) + @($pp.Founder)) {
+            if ("$($grp.ОГРН)" -eq $myselfOgrn) { continue }   # сама компания
+            $key = "$($grp.ОГРН)|$($grp.ИНН)"
+            if (-not $seen[$key]) {
+                $seen[$key] = $true
+                $rel += $grp
+            }
+        }
+        foreach ($ip in $pp.Ip) {                              # индивидуальные предприниматели
+            $key = "ИП|$($ip.ОГРНИП)|$($ip.ИНН)"
+            if (-not $seen[$key]) {
+                $seen[$key] = $true
+                $rel += $ip
+            }
+        }
+    }
+
     return [pscustomobject]@{
         Checked      = $true
         Ogrn         = $d.ОГРН
@@ -181,9 +216,32 @@ function Get-CheckoCompany {
         MassHead     = if ($null -ne $d.МассРуковод) { $d.МассРуковод } else { $false }
         MassUch      = if ($null -ne $d.МассУчред) { $d.МассУчред } else { $false }
         NelegalFin   = if ($null -ne $d.НелегалФин) { $d.НелегалФин } else { $false }
-        Relations    = @($d.СвязУпрОрг) + @($d.СвязУчред)   # управляемые + учреждённые
+        Relations    = $rel   # прямые связи + связи через руководителей/учредителей (вкл. ИП)
         Efrсb        = @($d.ЕФРСБ)
         Contacts     = @($d.Контакты.Тел) + @($d.Контакты.Емэйл) + @($d.Контакты.ВебСайт)
+    }
+}
+
+<#
+  Данные по физическому лицу (метод /person). Возвращает деловые связи физлица:
+  организации, где оно руководитель (Руковод), учредитель (Учред), и его ИП (ИП).
+  Поля элементов (ОГРН, ИНН, КПП, НаимСокр, НаимПолн, Статус, ДатаЛикв, ЮрАдрес, ОКВЭД)
+  совместимы с блоком связанных компаний.
+  Для ИП элементы содержат ОГРНИП, ФИО, Тип, ДатаРег, Статус, ДатаПрекращ.
+  Возвращает объект с полями Руковод / Учред / ИП (массивы) или $null при недоступности.
+#>
+function Get-CheckoPerson {
+    param([Parameter(Mandatory)][string]$Inn, [pscustomobject]$Session)
+
+    $d = Invoke-Checko -Method 'person' -Params @{ inn = $Inn } -Session $Session
+    if (-not $d) { return $null }
+
+    return [pscustomobject]@{
+        Inn    = $d.ИНН
+        Fio    = $d.ФИО
+        Gov    = @($d.Руковод)   # организации-руководитель
+        Founder= @($d.Учред)     # организации-учредитель
+        Ip     = @($d.ИП)        # индивидуальные предприниматели
     }
 }
 
@@ -375,6 +433,7 @@ function Get-CheckoFedresurs {
                 Publisher   = $_.Публикатор
                 Participants = @($_.Участники)
                 IsLease     = (($_.Тип -match 'лизинг') -or ($_.ТипНаим -match 'лизинг'))
+                IsStopped   = (($_.Тип -match 'Stop|прекращ') -or ($_.ТипНаим -match 'прекращ'))
             }
         })
     }
