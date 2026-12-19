@@ -438,3 +438,376 @@ function Get-CheckoFedresurs {
         })
     }
 }
+
+# ═══════════════════════════════════════════════════════════════════════════
+#  BANK-CHECKUP (резервный источник арбитража / ФССП / госзакупок)
+#
+#  Зачем: когда API ЧЕККО недоступен (исчерпан суточный лимит 100 запросов ->
+#  сервер отвечает 403 по всем методам, либо сетевой сбой), программа не
+#  должна оставлять блоки «Требует вашей проверки» пустыми. Она автоматически
+#  обращается к bank-checkup.com, который собирает те же официальные данные
+#  (КАД арбитраж, ФССП, ЕИС госзакупок/РНП, ЕФРСБ).
+#
+#  Доступ: банк-чекап не имеет публичного API-ключа. Авторизация — JWT-логин
+#  POST https://bank-checkup.com/api/auth/jwt/login (form: username, password).
+#  Сервер отвечает JSON {access_token,...} и ставит HttpOnly-cookie bv_auth.
+#  Дальше всё со cookie bv_auth. Сессия из core.ps1 сама сохраняет cookie в
+#  файл и подставляет в запросы, поэтому после логина достаточно тех же
+#  Invoke-HttpGet/Post с -Session.
+#
+#  Логин/пароль читаем из bank_checkup.conf (рядом со скриптами):
+#    BANK_CHECKUP_EMAIL=почта
+#    BANK_CHECKUP_PASSWORD=пароль
+#  Пароль пользователь вписывает сам; в коде ничего не храним.
+# ═══════════════════════════════════════════════════════════════════════════
+
+$script:BankCheckupBase = 'https://bank-checkup.com'
+$script:BankCheckupCred = $null
+
+function Get-BankCheckupCred {
+    if ($script:BankCheckupCred) { return $script:BankCheckupCred }
+    $e = $null; $p = $null
+    $conf = Join-Path $PSScriptRoot 'bank_checkup.conf'
+    if (Test-Path $conf) {
+        foreach ($line in (Get-Content $conf)) {
+            if ($line -match '^\s*BANK_CHECKUP_EMAIL\s*=\s*(.+?)\s*$') { $e = $Matches[1].Trim('"', "'") }
+            elseif ($line -match '^\s*BANK_CHECKUP_PASSWORD\s*=\s*(.+?)\s*$') { $p = $Matches[1].Trim('"', "'") }
+        }
+    }
+    $script:BankCheckupCred = [pscustomobject]@{ Email = $e; Password = $p }
+    return $script:BankCheckupCred
+}
+
+function Test-BankCheckupAvailable {
+    $c = Get-BankCheckupCred
+    return (-not [string]::IsNullOrWhiteSpace($c.Email) -and -not [string]::IsNullOrWhiteSpace($c.Password))
+}
+
+<#
+  JWT-логин в bank-checkup. Один раз за сессию (только если ещё не вошли).
+  ИДЁМ ЧЕРЕЗ curl с ОБЩИМ cookie-файлом (jar): сервер ставит HttpOnly-cookie
+  bv_auth, для авторизации в последующих запросах нужен один и тот же jar.
+  .NET-канал (Invoke-HttpPost) не переживает cookie между вызовами, поэтому
+  для bank-checkup используем именно Invoke-Curl с фиксированным CookieFile.
+  Возвращает $true/false.
+#>
+function Connect-BankCheckup {
+    param([pscustomobject]$Session)
+    $loggedIn = if ($Session.PSObject.Properties['BankUp']) { $Session.BankUp } else { $false }
+    if (-not $loggedIn) {
+        $jar = Get-BankCheckupJar $Session
+        $c = Get-BankCheckupCred
+        $body = 'username={0}&password={1}' -f [Uri]::EscapeDataString("$($c.Email)"), [Uri]::EscapeDataString("$($c.Password)")
+        $r = Invoke-Curl -Url "https://bank-checkup.com/api/auth/jwt/login" -Method POST -Body $body `
+            -Headers @{ 'Content-Type' = 'application/x-www-form-urlencoded' } -CookieFile $jar -TimeoutSec 40
+        if (-not $r -or -not ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300)) {
+            Write-CheckLog -Stage 'bank-checkup' -Message "Логин не удался (код $($r.StatusCode)): $($r.Error)" -Level 'warn'
+            return $false
+        }
+        # Проверяем, что cookie bv_auth реально легла в jar (иначе последующие запросы дадут 401)
+        $hasCookie = $false
+        if (Test-Path $jar) {
+            $hasCookie = ((Get-Content $jar) -match 'bv_auth' -ne $null) -and -not [string]::IsNullOrEmpty(((Get-Content $jar) | Where-Object { $_ -match 'bv_auth' }))
+        }
+        if (-not $hasCookie) {
+            Write-CheckLog -Stage 'bank-checkup' -Message 'Логин ответил, но cookie bv_auth не сохранён' -Level 'warn'
+            return $false
+        }
+        Write-CheckLog -Stage 'bank-checkup' -Message 'Вошли в банк-чекап (JWT, cookie сохранена)' -Level 'info'
+        if ($Session.PSObject.Properties['BankUp']) { $Session.BankUp = $true }
+        else { Add-Member -InputObject $Session -NotePropertyName BankUp -NotePropertyValue $true }
+    }
+    return $true
+}
+
+<#
+  Возвращает путь к cookie-jar файлу для сессии (один на сессию, чтобы cookie
+  bv_auth переживал между запросами). Кладём в temp/antirisk_pro.
+#>
+function Get-BankCheckupJar {
+    param([pscustomobject]$Session)
+    if ($Session -and $Session.PSObject.Properties['BankJar'] -and $Session.BankJar) { return $Session.BankJar }
+    $dir = Join-Path ([IO.Path]::GetTempPath()) 'antirisk_pro'
+    if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+    $jar = Join-Path $dir ("bank_{0}_{1}.txt" -f ($(if ($Session) { $Session.Name } else { 'bank' }), [guid]::NewGuid().ToString('N').Substring(0, 8)))
+    if ($Session) { Add-Member -InputObject $Session -NotePropertyName BankJar -NotePropertyValue $jar }
+    return $jar
+}
+
+<#
+  Создаёт проверку компании по ИНН в bank-checkup и дожидается её завершения.
+  Возвращает $checkId (строка) или $null.
+#>
+function New-BankCheckupInnCheck {
+    param([Parameter(Mandatory)][string]$Inn, [pscustomobject]$Session, [int]$TimeoutSec = 60)
+
+    $jar = Get-BankCheckupJar $Session
+    $createBody = @{ identifier = $Inn; country = 'RU' } | ConvertTo-Json -Compress
+    $r = Invoke-Curl -Url "https://bank-checkup.com/api/inn-checks" -Method POST -Body $createBody `
+        -Headers @{ 'Content-Type' = 'application/json'; Accept = 'application/json' } -CookieFile $jar -TimeoutSec 40
+    if (-not $r -or -not ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300)) {
+        Write-CheckLog -Stage 'bank-checkup' -Message "Создание проверки не удалось (код $($r.StatusCode)): $($r.Content)" -Level 'warn'
+        return $null
+    }
+    $checkId = $null
+    try {
+        $j = $r.Content | ConvertFrom-Json
+        $checkId = "$($j.id)"
+        if (-not $checkId) { $checkId = "$($j.check_id)" }
+    } catch {
+        Write-CheckLog -Stage 'bank-checkup' -Message 'Ответ создания проверки не разобрался как JSON' -Level 'warn'
+        return $null
+    }
+    if (-not $checkId) {
+        Write-CheckLog -Stage 'bank-checkup' -Message 'Сервер не вернул ID проверки' -Level 'warn'
+        return $null
+    }
+
+    # Дожидаемся завершения (статус 'completed')
+    $deadline = [datetime]::Now.AddSeconds($TimeoutSec)
+    do {
+        Start-Sleep -Milliseconds 1500
+        $g = Invoke-Curl -Url "https://bank-checkup.com/api/inn-checks/$checkId" -Method GET `
+            -Headers @{ Accept = 'application/json' } -CookieFile $jar -TimeoutSec 30
+        if ($g -and ($g.StatusCode -ge 200 -and $g.StatusCode -lt 300)) {
+            try {
+                $chk = $g.Content | ConvertFrom-Json
+                if ("$($chk.status)" -eq 'completed') { break }
+                if ("$($chk.status)" -eq 'error') { break }
+            } catch { }
+        }
+    } while ([datetime]::Now -lt $deadline)
+
+    return $checkId
+}
+
+<#
+  Арбитражные дела по ИНН из bank-checkup. Возвращает объект, совместимый
+  с $checko.LegalCases (Checked/Total/SumClaims/Cases/Active). Поля items:
+  number, url, date, court, category, role, claim, outcome, active.
+#>
+function Get-BankCheckupLegalCases {
+    param([Parameter(Mandatory)][string]$Inn, [pscustomobject]$Session)
+
+    if (-not (Connect-BankCheckup -Session $Session)) { return $null }
+    $jar = Get-BankCheckupJar $Session
+    $checkId = New-BankCheckupInnCheck -Inn $Inn -Session $Session
+    if (-not $checkId) { return $null }
+
+    $r = Invoke-Curl -Url "https://bank-checkup.com/api/inn-checks/$checkId" -Method GET `
+        -Headers @{ Accept = 'application/json' } -CookieFile $jar -TimeoutSec 40
+    if (-not $r -or -not ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300)) {
+        Write-CheckLog -Stage 'bank-checkup' -Message "Чтение проверки не удалось (код $($r.StatusCode))" -Level 'warn'
+        return $null
+    }
+
+    $cases = @()
+    $total = 0; $sumShort = $null; $sum = 0.0
+    try {
+        $j = $r.Content | ConvertFrom-Json
+        $version = $null
+        if ($j.versions -and $j.versions.Count -gt 0) { $version = $j.versions[0] }
+        if ($version -and $version.registry) {
+            $lc = $version.registry.legalCases
+            if ($lc) {
+                $total = [int]$lc.total
+                $sum = if ($null -ne $lc.totalClaim) { [double]$lc.totalClaim } else { 0.0 }
+                foreach ($it in @($lc.items)) {
+                    $cases += [pscustomobject]@{
+                        Number = $it.number
+                        Url    = $it.url
+                        Date   = $it.date
+                        Court  = $it.court
+                        Category = $it.category
+                        Role   = $it.role
+                        Claim  = $it.claim
+                        Outcome= $it.outcome
+                        Active = $it.active
+                    }
+                }
+            }
+        }
+    } catch {
+        Write-CheckLog -Stage 'bank-checkup' -Message ("Ошибка разбора арбитража: {0}" -f $_.Exception.Message) -Level 'warn'
+        return $null
+    }
+
+    $active = @($cases | Where-Object { $_.Active })
+    return [pscustomobject]@{
+        Checked   = $true
+        Source    = 'bank-checkup'
+        Total     = $total
+        SumClaims = if ($sum -gt 0) { $sum } else { $null }
+        Cases     = $cases
+        Active    = $active
+    }
+}
+
+<#
+  Исполнительные производства (ФССП) по ИНН из bank-checkup. Возвращает объект,
+  совместимый с $checko.Enforcements (Checked/Count/Sum/Remaining/Items).
+  Поля items: number, date, subject, document, department, debt, remaining.
+#>
+function Get-BankCheckupEnforcements {
+    param([Parameter(Mandatory)][string]$Inn, [pscustomobject]$Session)
+
+    if (-not (Connect-BankCheckup -Session $Session)) { return $null }
+    $jar = Get-BankCheckupJar $Session
+    $checkId = New-BankCheckupInnCheck -Inn $Inn -Session $Session
+    if (-not $checkId) { return $null }
+
+    $r = Invoke-Curl -Url "https://bank-checkup.com/api/inn-checks/$checkId" -Method GET `
+        -Headers @{ Accept = 'application/json' } -CookieFile $jar -TimeoutSec 40
+    if (-not $r -or -not ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300)) {
+        Write-CheckLog -Stage 'bank-checkup' -Message "Чтение проверки (ФССП) не удалось (код $($r.StatusCode))" -Level 'warn'
+        return $null
+    }
+
+    $items = @()
+    $sum = 0.0; $remaining = 0.0; $total = 0
+    try {
+        $j = $r.Content | ConvertFrom-Json
+        $version = $null
+        if ($j.versions -and $j.versions.Count -gt 0) { $version = $j.versions[0] }
+        if ($version -and $version.registry) {
+            $enf = $version.registry.enforcements
+            if ($enf) {
+                $total = @($enf.items).Count
+                $sum = if ($null -ne $enf.totalDebt) { [double]$enf.totalDebt } else { 0.0 }
+                $remaining = if ($null -ne $enf.remainingDebt) { [double]$enf.remainingDebt } else { $sum }
+                foreach ($it in @($enf.items)) {
+                    $items += [pscustomobject]@{
+                        Number    = $it.number
+                        Date      = $it.date
+                        Subject   = $it.subject
+                        Document  = $it.document
+                        Department= $it.department
+                        Debt      = $it.debt
+                        Remaining = $it.remaining
+                    }
+                }
+            }
+        }
+    } catch {
+        Write-CheckLog -Stage 'bank-checkup' -Message ("Ошибка разбора ФССП: {0}" -f $_.Exception.Message) -Level 'warn'
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Checked   = $true
+        Source    = 'bank-checkup'
+        Count     = $total
+        Sum       = $sum
+        Remaining = $remaining
+        Items     = $items
+    }
+}
+
+<#
+  Банкротство по ИНН из bank-checkup (registry.bankruptcy — сведения ЕФРСБ).
+  Возвращает объект, совместимый с $Data.Bankruptcy:
+    Available/Found/Total/Reason/Mode='bank-checkup'/Records.
+  каждый item: date/title/url/caseNumber/court/decision/kindCode.
+#>
+function Get-BankCheckupBankruptcy {
+    param([Parameter(Mandatory)][string]$Inn, [pscustomobject]$Session)
+
+    if (-not (Connect-BankCheckup -Session $Session)) { return $null }
+    $jar = Get-BankCheckupJar $Session
+    $checkId = New-BankCheckupInnCheck -Inn $Inn -Session $Session
+    if (-not $checkId) { return $null }
+
+    $r = Invoke-Curl -Url "https://bank-checkup.com/api/inn-checks/$checkId" -Method GET `
+        -Headers @{ Accept = 'application/json' } -CookieFile $jar -TimeoutSec 40
+    if (-not $r -or -not ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300)) {
+        Write-CheckLog -Stage 'bank-checkup' -Message "Чтение банкротства не удалось (код $($r.StatusCode))" -Level 'warn'
+        return $null
+    }
+
+    $records = @()
+    $total = 0
+    try {
+        $j = $r.Content | ConvertFrom-Json
+        $version = $null
+        if ($j.versions -and $j.versions.Count -gt 0) { $version = $j.versions[0] }
+        if ($version -and $version.registry -and $version.registry.bankruptcy) {
+            $bk = $version.registry.bankruptcy
+            $total = if ($null -ne $bk.total) { [int]$bk.total } else { @($bk.items).Count }
+            if ($bk.items) { $records = @($bk.items) }
+        }
+    } catch {
+        Write-CheckLog -Stage 'bank-checkup' -Message ("Ошибка разбора банкротства: {0}" -f $_.Exception.Message) -Level 'warn'
+        return $null
+    }
+
+    return [pscustomobject]@{
+        Available = $true
+        Found     = ($total -gt 0)
+        Total     = $total
+        Reason    = ''
+        Mode      = 'bank-checkup'
+        Records   = $records
+    }
+}
+
+<#
+  Федресурс / существенные факты, включая лизинг, по ИНН из bank-checkup
+  (registry.fedresurs). Возвращает объект, совместимый с $checko.Fedresurs
+  (Checked/Total/Lease/Items), каждый item как в Get-CheckoFedresurs:
+  Date/Type/TypeName/Url/IsLease/IsStopped.
+#>
+function Get-BankCheckupFedresurs {
+    param([Parameter(Mandatory)][string]$Inn, [pscustomobject]$Session)
+
+    if (-not (Connect-BankCheckup -Session $Session)) { return $null }
+    $jar = Get-BankCheckupJar $Session
+    $checkId = New-BankCheckupInnCheck -Inn $Inn -Session $Session
+    if (-not $checkId) { return $null }
+
+    $r = Invoke-Curl -Url "https://bank-checkup.com/api/inn-checks/$checkId" -Method GET `
+        -Headers @{ Accept = 'application/json' } -CookieFile $jar -TimeoutSec 40
+    if (-not $r -or -not ($r.StatusCode -ge 200 -and $r.StatusCode -lt 300)) {
+        Write-CheckLog -Stage 'bank-checkup' -Message "Чтение Федресурса не удалось (код $($r.StatusCode))" -Level 'warn'
+        return $null
+    }
+
+    $records = @()
+    $total = 0
+    try {
+        $j = $r.Content | ConvertFrom-Json
+        $version = $null
+        if ($j.versions -and $j.versions.Count -gt 0) { $version = $j.versions[0] }
+        if ($version -and $version.registry -and $version.registry.fedresurs) {
+            $fr = $version.registry.fedresurs
+            $total = if ($null -ne $fr.total) { [int]$fr.total } else { @($fr.items).Count }
+            foreach ($it in @($fr.items)) {
+                $title = "$($it.title)"
+                $kind = "$($it.kindCode)"
+                $lease = ($title -match '(?i)лизинг|финансовой аренд') -or ($kind -match '(?i)lease')
+                $stopped = ($title -match '(?i)прекращен') -or ($kind -match '(?i)^Stop|terminat|cancel')
+                $records += [pscustomobject]@{
+                    Date        = $it.date
+                    Type        = $kind
+                    TypeName    = $title
+                    Url         = $it.url
+                    Message     = "$($it.decision)"
+                    IsLease     = $lease
+                    IsStopped   = $stopped
+                }
+            }
+        }
+    } catch {
+        Write-CheckLog -Stage 'bank-checkup' -Message ("Ошибка разбора Федресурса: {0}" -f $_.Exception.Message) -Level 'warn'
+        return $null
+    }
+
+    $leaseItems = @($records | Where-Object { $_.IsLease })
+
+    return [pscustomobject]@{
+        Checked = $true
+        Source  = 'bank-checkup'
+        Total   = $total
+        Lease   = $leaseItems.Count
+        Items   = $records
+    }
+}

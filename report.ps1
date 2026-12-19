@@ -92,6 +92,31 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
 .report-note{margin-top:14px;font-size:11.5px;color:var(--soft);display:flex;align-items:center;gap:8px}
 .report-note svg{width:13px;height:13px;flex:none;color:#AEBBC7}
 
+/* сводная карточка «Итоговая надёжность» */
+.overall-rel{margin-top:18px;display:flex;gap:22px;align-items:stretch;background:linear-gradient(180deg,#FBFDFF,#F3F8FC);
+  border:1px solid var(--line);border-radius:14px;padding:16px 20px;flex-wrap:wrap}
+.or-left{flex:0 0 auto;min-width:150px;display:flex;flex-direction:column;justify-content:center}
+.or-cap{font-size:10.5px;font-weight:800;letter-spacing:1.4px;text-transform:uppercase;color:var(--soft)}
+.or-big{font-size:52px;font-weight:800;line-height:1;letter-spacing:-1px;margin-top:6px}
+.or-big .or-ten{font-size:16px;font-weight:700;color:var(--soft);letter-spacing:0}
+.or-big.rel-low{color:#0B6B37}.or-big.rel-mid{color:#A86B10}.or-big.rel-high{color:#B2231A}
+.or-verdict{font-size:13px;font-weight:800;letter-spacing:.4px;text-transform:uppercase;margin-top:6px}
+.or-verdict.rel-low{color:#0B6B37}.or-verdict.rel-mid{color:#A86B10}.or-verdict.rel-high{color:#B2231A}
+.or-right{flex:1 1 260px;display:flex;flex-direction:column;gap:10px;justify-content:center}
+.oc-row{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted)}
+.oc-label{flex:0 0 130px;font-weight:600}
+.oc-bar{flex:1}
+.oc-track{display:block;height:7px;border-radius:4px;background:#E6EDF3;overflow:hidden}
+.oc-rb{display:block;height:100%;background:linear-gradient(90deg,#4FA9D6,#2E7FB8);border-radius:4px}
+.oc-bb{display:block;height:100%;background:linear-gradient(90deg,#7FC79A,#3EA368);border-radius:4px}
+.oc-item{flex:0 0 auto;text-align:right;font-size:11px;color:var(--muted)}
+.oc-item b{display:block;font-size:13px;color:var(--navy-700);font-weight:800}
+.or-note{margin-top:2px;font-size:10.5px;color:var(--soft);line-height:1.4}
+  .oc-breakdown{margin-top:6px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;font-size:10.5px;color:var(--soft)}
+  .oc-bk{flex:0 0 100%;font-weight:600}
+  .oc-chip{display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;background:#EEF3F8;color:var(--navy-700);font-size:10px}
+  .oc-chip b{font-weight:800}
+
 .section{padding:0 34px}
 .sec-title{margin:30px 0 13px;font-size:12px;font-weight:800;letter-spacing:1.9px;text-transform:uppercase;color:var(--blue-600);display:flex;align-items:center;gap:12px}
 .sec-title::after{content:"";flex:1;height:1px;background:var(--line)}
@@ -427,6 +452,95 @@ function Get-MetricTiles {
     return (New-Html $parts)
 }
 
+<#
+  Сводная «Итоговая надёжность»: единый балл 0–10 из общего риска (Data.Risk)
+  и надёжности ЧЕККО (Balance.Негатив). Вердикт строится по порогам.
+
+  Компоненты:
+    riskPart = min(Score*2, 10)      риск 0 баллов -> 0, 5+ баллов -> 10
+    relPart  = Негатив/10            негатив 0% -> 0, 50% -> 5, 100% -> 10
+    composite = round(riskPart*0.6 + relPart*0.4)   риск весит чуть больше
+  Если данных о риске нет — показываем «—», без ложного числа.
+#>
+function Get-OverallReliabilityBadge {
+    param([Parameter(Mandatory)]$Data)
+
+    $ck = $Data.Checko
+    $rel = if ($ck) { $ck.Reliability } else { $null }
+    $hasRisk = ($null -ne $Data.Risk -and $null -ne $Data.Risk.Score)
+    $hasRel  = ($rel -and $rel.Checked -and $rel.Balance -and $null -ne $rel.Balance.Негатив)
+
+    if (-not $hasRisk -and -not $hasRel) {
+        return [pscustomobject]@{ Has = $false; Value = $null; Verdict = ''; Cls = ''; RiskScore = $null; NegPct = $null; RiskPart = $null; RelPart = $null }
+    }
+
+    $riskScore = if ($hasRisk) { [double]$Data.Risk.Score } else { $null }
+    $negPct = if ($hasRel) { [double]$rel.Balance.Негатив } else { $null }
+
+    $riskPart = if ($null -ne $riskScore) { [math]::Min([double]$riskScore * 2.0, 10.0) } else { 0.0 }
+    $relPart  = if ($null -ne $negPct) { [math]::Min([double]$negPct / 10.0, 10.0) } else { 0.0 }
+
+    $composite = [math]::Round($riskPart * 0.6 + $relPart * 0.4, 1)
+
+    if ($composite -lt 3)  { $v = 'Надёжно'; $cls = 'rel-low' }
+    elseif ($composite -lt 6){ $v = 'Средне'; $cls = 'rel-mid' }
+    else                   { $v = 'Рискованно'; $cls = 'rel-high' }
+
+    return [pscustomobject]@{
+        Has = $true; Value = $composite; Verdict = $v; Cls = $cls
+        RiskScore = $riskScore; NegPct = $negPct; RiskPart = $riskPart; RelPart = $relPart
+    }
+}
+
+<#
+  Сводная карточка «Итоговая надёжность»: одно крупное число 0–10 + вердикт.
+  Единый балл складывается из суммы факторов риска (вклад 0.6, показан строкой
+  «Риск (баллы)») и доли негативных факторов надёжности ЧЕККО (вклад 0.4).
+  Под строкой риска выводится расшифровка — из чего конкретно складывается.
+  Если данных нет — возвращает пустую строку (карточка не выводится).
+#>
+function Get-OverallReliability {
+    param([Parameter(Mandatory)]$Data)
+    $b = Get-OverallReliabilityBadge -Data $Data
+    if (-not $b.Has) { return '' }
+
+    # строка риска
+    $riskLine = ''
+    if ($null -ne $b.RiskScore) { $riskLine = "<span class=`"oc-item`"><span class=`"oc-k`">Риск</span><b>$( [int]$b.RiskScore ) баллов</b></span>" }
+
+    $riskBar = "<i class=`"oc-rb`" style=`"width:$( [int][math]::Round($b.RiskPart * 10) )%`"></i>"
+
+    # Расшифровка состава: факторы риска (находки) отдельными пунктами.
+    $breakdown = ''
+    if ($Data.Risk -and @($Data.Risk.Findings).Count -gt 0) {
+        $pts = @()
+        foreach ($f in @($Data.Risk.Findings)) {
+            $pts += "  <span class=`"oc-chip`">$(Get-HtmlSafe $f.Title) <b>+$([int]$f.Points)</b></span>"
+        }
+        if ($pts.Count -gt 0) {
+            $breakdown = "<div class=`"oc-breakdown`"><span class=`"oc-bk`">Из чего складывается:</span>$($pts -join '')</div>"
+        }
+    }
+
+    $relHint = ''
+    if ($null -ne $b.NegPct) { $relHint = "Доля негативных факторов надёжности (ЧЕККО): −$([int]$b.NegPct) %." }
+
+    return @"
+  <div class="overall-rel">
+    <div class="or-left">
+      <div class="or-cap">Итоговая надёжность</div>
+      <div class="or-big $($b.Cls)">$($b.Value)<span class="or-ten">/10</span></div>
+      <div class="or-verdict $($b.Cls)">$($b.Verdict)</div>
+    </div>
+    <div class="or-right">
+      <div class="oc-row"><span class="oc-label">Риск (баллы)</span><span class="oc-bar"><span class="oc-track">$riskBar</span></span>$riskLine</div>
+      <div class="or-note">Единый балл 0–10: риск (вес 0.6) и надёжность (вес 0.4). $relHint</div>
+      $breakdown
+    </div>
+  </div>
+"@
+}
+
 # ─────────────────────────── риски ───────────────────────────
 
 function Get-RiskSection {
@@ -683,7 +797,13 @@ function Get-NalogBlock {
 
         if ($n.HasArrear) {
             $arr = Format-Money $n.ArrearTotal
-            $parts += "  <div class=`"rowline`"><span class=`"cap`">Недоимка</span><span class=`"num`" style=`"color:#A9352C`">$arr</span></div>"
+            $arrDate = ''
+            if ($n.ArrearDate) {
+                $arrDate = " на $($n.ArrearDate)"
+            } elseif ($n.ArrearYear) {
+                $arrDate = " на $($n.ArrearPeriod)/$($n.ArrearYear)"
+            }
+            $parts += "  <div class=`"rowline`"><span class=`"cap`">Недоимка</span><span class=`"num`" style=`"color:#A9352C`">$arr$arrDate</span></div>"
         } else {
             $parts += '  <div class="rowline"><span class="cap">Недоимка</span><span class="num" style="color:#177954">нет</span></div>'
         }
@@ -770,20 +890,58 @@ function Get-BankruptcyBlock {
     $parts = @()
     $parts += '<div class="block">'
     $parts += '  <div class="bh"><div class="bt">Банкротство</div><span class="tag">авто</span></div>'
-    if ($b -and $b.Available) {
-        if ($b.Found) {
-            $parts += "  <div class=`"empty`" style=`"background:#FBEDEC;color:#A9352C`">Найдено дел о банкротстве: $($b.Total)</div>"
-        } else {
-            $parts += '  <div class="empty">Дела о банкротстве по открытым данным не выявлены.</div>'
+
+    # Реальное банкротство из арбитражных дел (категория/тип «банкротство»,
+    # исход «признан банкротом», где компания — ответчик). источник: ЧЕККО/резерв.
+    $arb = if ($Data.Checko -and $Data.Checko.LegalCases) { $Data.Checko.LegalCases } else { $null }
+    $arbCases = if ($arb) { @($arb.Cases) } else { @() }
+    $bkCases = @()
+    foreach ($c in $arbCases) {
+        $isBk = $false
+        # резерв: Category / Outcome
+        if ($c.Category -match '(?i)банкротств|несостоятельн|bankrupt') { $isBk = $true }
+        # ЧЕККО: Тип 'Б' или исход
+        elseif ($c.Тип -eq 'Б') { $isBk = $true }
+        elseif ($c.ИсходТекст -match '(?i)банкрот|несостоятельн|конкурсн') { $isBk = $true }
+        elseif ($c.Outcome -match '(?i)банкрот|несостоятельн|конкурсн') { $isBk = $true }
+        if ($isBk) { $bkCases += $c }
+    }
+
+    $arbBkFound = ($bkCases.Count -gt 0)
+
+    # официальный источник (ЕФРСБ/резерв) отвечал?
+    $srcBkFound = ($b -and $b.Available -and $b.Found)
+
+    if ($srcBkFound -or $arbBkFound) {
+        $totalMsg = ''
+        if ($srcBkFound) {
+            $totalMsg = " публикаций: $($b.Total)"
+        } elseif ($arbBkFound) {
+            $totalMsg = " дела: $($bkCases.Count)"
         }
+        $parts += "  <div class=`"empty`" style=`"background:#FBEDEC;color:#A9352C`">Найдено признаков банкротства$totalMsg.</div>"
+        if ($arbBkFound) {
+            foreach ($c in @($bkCases | Select-Object -First 3)) {
+                $num = Get-HtmlSafe $c.Номер
+                if (-not $num) { $num = Get-HtmlSafe $c.Number }
+                $srcTxt = if ($c.ИсходТекст) { Get-HtmlSafe $c.ИсходТекст } elseif ($c.Outcome) { Get-HtmlSafe $c.Outcome } else { '' }
+                $parts += "  <div class=`"rowline`"><span class=`"cap`">$num</span><span class=`"num`">$srcTxt</span></div>"
+            }
+            $parts += '  <div class="txt">Арбитражное дело о банкротстве (несостоятельности) с участием компании.</div>'
+        }
+    } elseif ($b -and $b.Available) {
+        $parts += '  <div class="empty">Дела о банкротстве по открытым данным не выявлены.</div>'
         if ($b.Mode -eq 'demo') {
             $parts += '  <div class="txt">Необходима перепроверка на сайте ЕФРСБ.</div>'
-            $parts += '  <div class="pillrow"><a class="p on" href="https://fedresurs.ru/" target="_blank" rel="noopener">fedresurs.ru</a></div>'
         }
     } else {
         $reason = if ($b) { $b.Reason } else { 'источник недоступен' }
         $parts += "  <div class=`"empty`">Источник недоступен: $(Get-HtmlSafe $reason).</div>"
+        if ($arb -and $arb.Checked) {
+            $parts += '  <div class="txt">Арбитражные дела о банкротстве не отмечены по данным картотеки арбитражных дел.</div>'
+        }
     }
+    if ($srcBkFound -or $b -and $b.Available) { $parts += '  <div class="pillrow"><a class="p on" href="https://fedresurs.ru/" target="_blank" rel="noopener">fedresurs.ru</a></div>' }
     $parts += '</div>'
     return (New-Html $parts)
 }
@@ -817,17 +975,29 @@ function Get-DisqualifiedBlock {
     $dq = $Data.Disqualified
     $parts = @()
     $parts += '<div class="block">'
-    $parts += '  <div class="bh"><div class="bt">Дисквалификация руководителя</div><span class="tag">авто</span></div>'
+    $parts += '  <div class="bh"><div class="bt">Дисквалификация руководителя и учредителей</div><span class="tag">авто</span></div>'
     if ($dq -and $dq.Checked) {
         if ($dq.Found) {
-            $rec = @($dq.Records)[0]
-            $parts += '  <div class="empty" style="background:#FBEDEC;color:#A9352C">Руководитель есть в реестре дисквалифицированных лиц.</div>'
-            $parts += "  <div class=`"txt`">$(Get-HtmlSafe $rec.Article); срок $(Get-HtmlSafe $rec.Term); до $(Get-HtmlSafe $rec.End)</div>"
+            $parts += '  <div class="empty" style="background:#FBEDEC;color:#A9352C">Есть лица в реестре дисквалифицированных.</div>'
+            foreach ($rec in @($dq.Records)) {
+                $who = Get-HtmlSafe $rec.Fio
+                $role = if ($rec.Role) { Get-HtmlSafe $rec.Role } else { '' }
+                $org = if ($rec.Org) { Get-HtmlSafe $rec.Org } else { '' }
+                $endTxt = if ($rec.End) { Get-HtmlSafe $rec.End } else { '' }
+                $parts += "  <div class=`"rowline`"><span class=`"cap`">$who$(if ($role) { " ($role)" })</span><span class=`"num`">до $endTxt</span></div>"
+                if ($org) { $parts += "  <div class=`"txt`">$org$(if ($rec.Position) { " — $(Get-HtmlSafe $rec.Position)" })</div>" }
+            }
+            $parts += '  <div class="txt">Проверены руководитель и учредители по реестру дисквалифицированных лиц ФНС.</div>'
         } else {
             $parts += '  <div class="empty">В реестре дисквалифицированных лиц записи нет.</div>'
+            $namesOk = @($dq.Names | Where-Object { $_.Fio } | ForEach-Object { Get-TitleCaseName $_.Fio } | Where-Object { $_ })
+            if ($namesOk.Count -gt 0) {
+                $namesList = ($namesOk -join ', ')
+                $parts += "  <div class=`"txt`">Проверены: $namesList.</div>"
+            }
         }
     } else {
-        $reason = if ($dq) { $dq.Reason } else { 'нет ФИО руководителя' }
+        $reason = if ($dq -and $dq.Reason) { $dq.Reason } else { 'нет сведений' }
         $parts += "  <div class=`"empty`">Не проверено: $(Get-HtmlSafe $reason).</div>"
     }
     $parts += '</div>'
@@ -1005,19 +1175,75 @@ function Get-ManualSection {
     $parts += '<div class="blocks">'
 
     $auto = ($ck -and $ck.Available)
+    # Резерв: даже если ЧЕККО недоступен (лимит/сбой), арбитраж/ФССП могли
+    # быть получены из bank-checkup — тогда блок показываем как «авто».
+    $hasBankCases = ($ck -and $ck.LegalCases -and $ck.LegalCases.Checked)
+    $hasBankEnf   = ($ck -and $ck.Enforcements -and $ck.Enforcements.Checked)
 
-    if ($auto -and $ck.LegalCases) {
+    if (($auto -or $hasBankCases) -and $ck.LegalCases) {
         $lc = $ck.LegalCases
         $total = $lc.Total
         $active = @($lc.Active).Count
         $sum = if ($lc.SumClaims) { Format-Money $lc.SumClaims -Short } else { '—' }
+        $srcTag = if ($lc.Source -eq 'bank-checkup') { 'bank-checkup (КАД)' } else { 'Картотека арбитражных дел (ЧЕККО)' }
+
+        # Разбивка по ролям: ответчик / истец / другое (компания как третье лицо,
+        # либо нельзя определить). Суммы и число дел в каждой категории.
+        $innRaw = $s.Inn
+        $casesAll = @($lc.Cases)
+        $sumDef = 0.0; $sumPl = 0.0; $sumOther = 0.0
+        $cntDef = 0; $cntPl = 0; $cntOther = 0
+        foreach ($c in $casesAll) {
+            $isDef = $false; $isPl = $false
+            if ($null -ne $c.Role) {
+                if ("$($c.Role)" -match '(?i)defendant|ответчик') { $isDef = $true }
+                elseif ("$($c.Role)" -match '(?i)plaintiff|истец') { $isPl = $true }
+            } else {
+                if ($c.Ответ) { $isDef = (("$($c.Ответ | ConvertTo-Json -Compress -Depth 3)") -match [regex]::Escape("$innRaw")) }
+                if ($c.Ист)    { $isPl  = (("$($c.Ист | ConvertTo-Json -Compress -Depth 3)") -match [regex]::Escape("$innRaw")) }
+            }
+            $claim = 0.0
+            if ($null -ne $c.Claim) { $claim = [double]$c.Claim }
+            elseif ($null -ne $c.СуммИск) { $claim = [double]$c.СуммИск }
+            if ($isDef) { $sumDef += $claim; $cntDef++ }
+            elseif ($isPl) { $sumPl += $claim; $cntPl++ }
+            else { $sumOther += $claim; $cntOther++ }
+        }
+
+        # Таблица «Подробно» со всеми делами
+        $details = ''
+        if ($casesAll.Count -gt 0) {
+            $trs = @()
+            foreach ($c in $casesAll) {
+                $cNum = Get-HtmlSafe $(if ($c.Number) { $c.Number } elseif ($c.Номер) { $c.Номер } else { '—' })
+                $cDate = Get-HtmlSafe $(if ($c.Date) { $c.Date } elseif ($c.Дата) { $c.Дата } else { '—' })
+                $cCourt = Get-HtmlSafe $(if ($c.Court) { $c.Court } elseif ($c.Суд) { $c.Суд } else { '' })
+                $cClaim = 0.0
+                if ($null -ne $c.Claim) { $cClaim = [double]$c.Claim } elseif ($null -ne $c.СуммИск) { $cClaim = [double]$c.СуммИск }
+                $cClaimTxt = $(if ($cClaim -gt 0) { Format-Money $cClaim -Short } else { '—' })
+                $cRoleTxt = ''
+                if ("$($c.Role)" -match 'defendant') { $cRoleTxt = 'Ответчик' }
+                elseif ("$($c.Role)" -match 'plaintiff') { $cRoleTxt = 'Истец' }
+                elseif ($c.Ист -and (("$($c.Ист | ConvertTo-Json -Compress -Depth 3)") -match [regex]::Escape("$innRaw"))) { $cRoleTxt = 'Истец' }
+                elseif ($c.Ответ -and (("$($c.Ответ | ConvertTo-Json -Compress -Depth 3)") -match [regex]::Escape("$innRaw"))) { $cRoleTxt = 'Ответчик' }
+                else { $cRoleTxt = 'Другое' }
+                $cStatus = Get-HtmlSafe $(if ($c.Outcome) { $c.Outcome } elseif ($c.ИсходТекст) { $c.ИсходТекст } else { '' })
+                $trs += "    <tr><td>$cNum</td><td>$cDate</td><td>$cCourt</td><td>$cRoleTxt</td><td>$cClaimTxt</td><td>$cStatus</td></tr>"
+            }
+            $details = "  <details class=`"details`"><summary>Подробно ($($casesAll.Count))</summary><div class=`"dlist dtable`"><table class=`"dt`"><thead><tr><th>Номер</th><th>Дата</th><th>Суд</th><th>Роль</th><th>Сумма</th><th>Исход</th></tr></thead><tbody>`n$($trs -join "`n")`n</tbody></table></div></details>"
+        }
+
         $parts += @"
 <div class="manual-block">
   <div class="bh"><div class="bt">Арбитражные дела</div><span class="tag">авто</span></div>
   <div class="rowline"><span class="cap">Всего дел</span><span class="num">$total</span></div>
   <div class="rowline"><span class="cap">Актуальных (незавершённых)</span><span class="num">$active</span></div>
-  <div class="rowline"><span class="cap">Общая сумма исков</span><span class="num">$sum</span></div>
-  <div class="txt">Источник: Картотека арбитражных дел.</div>
+  <div class="txt" style="margin-top:8px;font-weight:600">Разбивка по ролям</div>
+  <div class="rowline"><span class="cap">Ответчик</span><span class="num">$cntDef дел · $(if ($sumDef -gt 0) { Format-Money $sumDef -Short } else { '—' })</span></div>
+  <div class="rowline"><span class="cap">Истец</span><span class="num">$cntPl дел · $(if ($sumPl -gt 0) { Format-Money $sumPl -Short } else { '—' })</span></div>
+  <div class="rowline"><span class="cap">Другое</span><span class="num">$cntOther дел · $(if ($sumOther -gt 0) { Format-Money $sumOther -Short } else { '—' })</span></div>
+  <div class="txt">Источник: $srcTag.</div>
+$details
 </div>
 "@
     } else {
@@ -1089,8 +1315,8 @@ function Get-ManualSection {
 # </div>
 # "@
 
-    # ФССП — автоматизирован через ЧЕККО, если есть ключ
-    if ($auto) {
+    # ФССП — автоматизирован через ЧЕККО, если есть ключ; резерв — bank-checkup
+    if ($auto -or $hasBankEnf) {
         $fs = $ck.Enforcements
         if ($fs) {
             $cnt = $fs.Count
@@ -1100,16 +1326,29 @@ function Get-ManualSection {
             $items = @($fs.Items)
             if ($items.Count -gt 0) {
                 $trs = @()
-                foreach ($it in $items) {
-                    $num = Get-HtmlSafe $it.ИспПрНомер
-                    $d = if ($it.ИспПрДата) { Get-HtmlSafe $it.ИспПрДата } else { '—' }
-                    $subj = Get-HtmlSafe $it.ПредмИсп
-                    $sum = if ($null -ne $it.СумДолг) { Format-Money $it.СумДолг -Short } else { '—' }
-                    $ost = if ($null -ne $it.ОстЗадолж) { Format-Money $it.ОстЗадолж -Short } else { '—' }
-                    $trs += "    <tr><td>$num</td><td>$d</td><td>$subj</td><td>$sum</td><td>$ost</td></tr>"
+                if ($fs.Source -eq 'bank-checkup') {
+                    # bank-checkup: свои имена полей (number/subject/debt/remaining)
+                    foreach ($it in $items) {
+                        $num = Get-HtmlSafe $it.Number
+                        $d = if ($it.Date) { Get-HtmlSafe $it.Date } else { '—' }
+                        $subj = Get-HtmlSafe $it.Subject
+                        $sum = if ($null -ne $it.Debt) { Format-Money $it.Debt -Short } else { '—' }
+                        $ost = if ($null -ne $it.Remaining) { Format-Money $it.Remaining -Short } else { '—' }
+                        $trs += "    <tr><td>$num</td><td>$d</td><td>$subj</td><td>$sum</td><td>$ost</td></tr>"
+                    }
+                } else {
+                    foreach ($it in $items) {
+                        $num = Get-HtmlSafe $it.ИспПрНомер
+                        $d = if ($it.ИспПрДата) { Get-HtmlSafe $it.ИспПрДата } else { '—' }
+                        $subj = Get-HtmlSafe $it.ПредмИсп
+                        $sum = if ($null -ne $it.СумДолг) { Format-Money $it.СумДолг -Short } else { '—' }
+                        $ost = if ($null -ne $it.ОстЗадолж) { Format-Money $it.ОстЗадолж -Short } else { '—' }
+                        $trs += "    <tr><td>$num</td><td>$d</td><td>$subj</td><td>$sum</td><td>$ost</td></tr>"
+                    }
                 }
                 $details = "  <details class=`"details`"><summary>Подробно ($cnt)</summary><div class=`"dlist dtable`"><table class=`"dt`"><thead><tr><th>Номер</th><th>Дата</th><th>Предмет</th><th>Сумма долга</th><th>Остаток</th></tr></thead><tbody>`n$($trs -join "`n")`n</tbody></table></div></details>"
             }
+            $srcTag = if ($fs.Source -eq 'bank-checkup') { 'bank-checkup (ФССП)' } else { 'ФССП (ЧЕККО)' }
             $parts += @"
 <div class="manual-block">
   <div class="bh"><div class="bt">Исполнительные производства (ФССП)</div><span class="tag">авто</span></div>
@@ -1214,9 +1453,15 @@ function Get-CheckoSubscriptionBlocks {
     $parts = @()
     $parts += '<div class="blocks">'
 
+    # Блоки «Оценка надёжности» и «Правовые риски» из отчёта убраны по решению
+    # пользователя (итоговый балл дублируется сводной карточкой «Итоговая
+    # надёжность»). Код оставлен в программе на случай возврата: отключаем
+    # флагом ниже.
+    $hideRelRisks = $true
+
     # ── 1. Оценка надёжности (reliability) ──
     $rel = if ($ck) { $ck.Reliability } else { $null }
-    if ($rel -and $rel.Checked -and $rel.Balance) {
+    if ($rel -and $rel.Checked -and $rel.Balance -and -not $hideRelRisks) {
         $pos = [double]$rel.Balance.Полож
         $warn = [double]$rel.Balance.ТрВним
         $neg = [double]$rel.Balance.Негатив
@@ -1289,13 +1534,10 @@ function Get-CheckoSubscriptionBlocks {
       </div>
 "@
         $parts += "<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Оценка надёжности</div><span class=`"tag`">авто</span></div>$body</div>"
-    } else {
-        $parts += ("<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Оценка надёжности</div><span class=`"tag sub`">подписка</span></div>" +
-                   "<div class=`"sub-required`"><span class=`"lock`">$lock Сведения не получены — требуется платная подписка</span></div></div>")
     }
 
     # ── 2. Правовые риски (company) ──
-    if ($comp) {
+    if ($comp -and -not $hideRelRisks) {
         $risks = @()
         if ($comp.AddressNedo) { $risks += 'Сведения о юр. адресе недостоверны' }
         if ($comp.MassHead) { $risks += 'Массовый руководитель' }
@@ -1307,10 +1549,7 @@ function Get-CheckoSubscriptionBlocks {
             (@($risks | ForEach-Object { "  <div class=`"riskline neg`">$(Get-HtmlSafe $_)</div>" })) -join ''
         } else { '  <div class="empty">Явных правовых рисков не выявлено.</div>' }
         $parts += "<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Правовые риски</div><span class=`"tag`">авто</span></div>$riskBody</div>"
-    } else {
-        $parts += ("<div class=`"block`"><div class=`"bh`"><div class=`"bt`">Правовые риски</div><span class=`"tag sub`">подписка</span></div>" +
-                   "<div class=`"sub-required`"><span class=`"lock`">$lock Сведения не получены — требуется платная подписка</span></div></div>")
-    }
+    } 
 
     # ── 3. Связанные компании (company.Relations) ──
     if ($comp -and @($comp.Relations).Count -gt 0) {
@@ -1542,7 +1781,7 @@ $script:ReportCss
         <b>Отчёт № $(Get-HtmlSafe $ReportNumber)</b>
         Дата проверки: $($now.ToString('dd.MM.yyyy, HH:mm'))
       </div>
-      <div class="risk-pill $riskCls"><i></i>Риск: $($Data.Risk.LevelText.ToLower())$(if ($Data.Risk.Incomplete) { ' · неполная' })</div>
+      <div class="risk-pill $riskCls"><i></i>Риск: $($Data.Risk.LevelText.ToLower())</div>
     </div>
   </div>
 
@@ -1558,6 +1797,8 @@ $script:ReportCss
     <div class="metrics">
 $(Get-MetricTiles -Data $Data)
     </div>
+
+$(Get-OverallReliability -Data $Data)
 
     <div class="report-note">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11 12h1v4h1"/></svg>
@@ -1607,7 +1848,7 @@ $(Get-SubscriptionBlocks -Data $Data)
       Категория риска определена по открытым источникам и требует подтверждения специалистом.
     </div>
     <div>
-      <b>АНТИРИСК PRO</b> · v 4.5.2<br>
+      <b>АНТИРИСК PRO</b> · v 4.6<br>
       Проверка выполнена локально
     </div>
   </div>

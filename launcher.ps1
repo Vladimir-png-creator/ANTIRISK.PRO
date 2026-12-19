@@ -41,7 +41,7 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Forc
 $script:Reports = @{}
 $script:Counter = 0
 
-$ScriptVersion = '4.5.2'
+$ScriptVersion = '4.6'
 
 if ($Update) {
     # Автообновление на старте: сначала сетевой механизм (GitHub), локальная папка - запасной путь.
@@ -518,6 +518,14 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
       </div>
 
       <div class="panel-body">
+        <div class="field">
+          <label>Страна</label>
+          <select id="country" disabled>
+            <option>Россия</option>
+            <option>Беларусь — скоро</option>
+            <option>Казахстан — скоро</option>
+          </select>
+        </div>
         <div class="field">
           <label>Тип контрагента</label>
           <div class="segmented" id="kindSeg" role="group">

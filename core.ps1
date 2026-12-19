@@ -394,7 +394,15 @@ function Format-Money {
     param($Value, [switch]$Short)
     if ($null -eq $Value -or "$Value" -eq '') { return '—' }
     $n = 0.0
-    if (-not [double]::TryParse("$Value", [ref]$n)) { return "$Value" }
+    $txt = "$Value"
+    # В ru-RU культуре double.TryParse не понимает точку как разделитель дробей,
+    # а числа из JSON могут приходить и с точкой, и с запятой, и с пробелами.
+    # Нормализуем оба варианта к инвариантному числу перед парсингом.
+    $norm = ($txt -replace '\s', '' -replace [char]160, '' -replace ',', '.')
+    if (-not [double]::TryParse($norm, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n)) {
+        # последний резерв: простое двойное парсинг через замену
+        try { $n = [double]$txt } catch { return "$txt" }
+    }
 
     if ($Short) {
         if ([math]::Abs($n) -ge 1e9) { return ('{0:N1} млрд ₽' -f ($n / 1e9)).Replace('.', ',') }
@@ -409,7 +417,10 @@ function Format-Int {
     param($Value)
     if ($null -eq $Value -or "$Value" -eq '') { return '—' }
     $n = 0.0
-    if (-not [double]::TryParse("$Value", [ref]$n)) { return "$Value" }
+    $norm = (("$Value") -replace '\s', '' -replace [char]160, '' -replace ',', '.')
+    if (-not [double]::TryParse($norm, [Globalization.NumberStyles]::Float, [Globalization.CultureInfo]::InvariantCulture, [ref]$n)) {
+        try { $n = [double]$Value } catch { return "$Value" }
+    }
     return ('{0:N0}' -f $n).Replace(',', ' ')
 }
 

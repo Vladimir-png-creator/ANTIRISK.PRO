@@ -174,20 +174,45 @@ function Get-NalogInfo {
         }
     }
 
-    # ── недоимка (записи с суммой; "empty":1 - значит долга нет)
+    # ── недоимка и задолженность по пеням/штрафам.
+    #    Прозрачный бизнес отдаёт историю помесячно (yearcode/periodcode) нарастающим
+    #    итогом по каждому виду (kbk). Полей в записи: arrearsum, penaltysum,
+    #    finesum, totalsum. ВАЖНО: поле «arrearsu» в реальном ответе отсутствует —
+    #    раньше из-за этого запись пропускалась и задолженность всегда была «нет».
+    #    Актуальная задолженность = последний (максимальный) период, empty != 1.
+    #    Сумма = totalsum записи (недоимка + пени + штрафы).
     $arrears = @()
     if ($r.arrear) {
-        foreach ($a in $r.arrear) {
-            if ($a.PSObject.Properties.Name -contains 'empty' -and $a.empty -eq 1) { continue }
-            if (-not $a.arrearsu) { continue }
+        $active = @($r.arrear | Where-Object {
+            (-not ($_.PSObject.Properties.Name -contains 'empty')) -or $_.empty -ne 1 })
+        $lastPeriod = $null
+        foreach ($a in $active) {
+            $y = if ($null -ne $a.yearcode) { [int]$a.yearcode } else { 0 }
+            $p = if ($null -ne $a.periodcode) { [int]$a.periodcode } else { 0 }
+            if ($null -eq $lastPeriod -or $y -gt $lastPeriod.Year -or
+                ($y -eq $lastPeriod.Year -and $p -gt $lastPeriod.Period)) {
+                $lastPeriod = [pscustomobject]@{ Year = $y; Period = $p }
+            }
+        }
+        foreach ($a in $active) {
+            $y = if ($null -ne $a.yearcode) { [int]$a.yearcode } else { 0 }
+            $p = if ($null -ne $a.periodcode) { [int]$a.periodcode } else { 0 }
+            if ($null -eq $lastPeriod) { continue }
+            if ($y -ne $lastPeriod.Year -or $p -ne $lastPeriod.Period) { continue }
+            $amt = if ($null -ne $a.totalsum) { [double]$a.totalsum }
+                   else { ([double]$a.arrearsum) + ([double]$a.penaltysum) + ([double]$a.finesum) }
+            if ($amt -le 0) { continue }
             $arrears += [pscustomobject]@{
-                Year   = if ($a.yearcode) { [int]$a.yearcode } else { $null }
-                Period = if ($a.periodcode) { [int]$a.periodcode } else { $null }
+                Year   = $y
+                Period = $p
                 Name   = $a.kbkname
-                Amount = [double]$a.arrearsu
+                Kbk    = $a.kbk
+                Amount = $amt
             }
         }
     }
+    $arrYearText = ''
+    if ($arrears.Count -gt 0) { $arrYearText = ' (на {0}-{1})' -f $arrears[0].Period, $arrears[0].Year }
     $arrearTotal = 0.0
     foreach ($a in $arrears) { $arrearTotal += $a.Amount }
 
@@ -257,6 +282,8 @@ function Get-NalogInfo {
         Arrears       = $arrears
         ArrearTotal   = $arrearTotal
         HasArrear     = ($arrearTotal -gt 0)
+        ArrearPeriod  = if ($arrears.Count -gt 0) { $arrears[0].Period } else { $null }
+        ArrearYear    = if ($arrears.Count -gt 0) { $arrears[0].Year } else { $null }
         Employees     = $employees
         LatestEmployees = $latestEmp
         TaxModes      = $modes

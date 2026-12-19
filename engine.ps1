@@ -79,12 +79,14 @@ function Get-RiskAssessment {
         $critical = $true
     }
 
-    # дисквалификация руководителя
+    # дисквалификация руководителя или учредителя
     if ($Data.Disqualified -and $Data.Disqualified.Found) {
         $rec = @($Data.Disqualified.Records)[0]
+        $who = if ($rec.Fio) { $rec.Fio } else { '' }
+        $role = if ($rec.Role) { $rec.Role } else { 'лицо' }
         $findings += [pscustomobject]@{
-            Code = 'disqualified'; Title = 'Руководитель дисквалифицирован'; Critical = $true
-            Detail = ("Статья: {0}; срок {1}; действует до {2}" -f $rec.Article, $rec.Term, $rec.End)
+            Code = 'disqualified'; Title = 'Дисквалифицировано руководство или учредитель'; Critical = $true
+            Detail = ("{0}: статья {1}; срок {2}; действует до {3}" -f $who, $rec.Article, $rec.Term, $rec.End)
             Points = $script:RiskWeights.disqualified
         }
         $critical = $true
@@ -155,6 +157,47 @@ function Get-RiskAssessment {
             Points = $script:RiskWeights.fssp_severe
         }
         $critical = $true
+    }
+
+    # Арбитраж: компания — ответчик по делу о банкротстве (несостоятельности)
+    # либо по искам, не связанным с хозяйственной деятельностью организации
+    # (банкротство, кредитные/денежные обязательства при отсутствии контр-иска)
+    # — высокий риск. Разбираем по категории/типу дела и роли стороны.
+    $arbCases = @()
+    if ($Data.Checko -and $Data.Checko.LegalCases -and $Data.Checko.LegalCases.Cases) {
+        $arbCases = @($Data.Checko.LegalCases.Cases)
+    }
+    if ($arbCases.Count -gt 0) {
+        $inn = $Data.Subject.Inn
+        $highCases = @()
+        foreach ($c in $arbCases) {
+            # определяем роль компании
+            $isDefendant = $false
+            if ($null -ne $c.Role) {
+                # резерв bank-checkup: Role='defendant'
+                $isDefendant = ("$($c.Role)" -match '(?i)defendant|ответчик')
+            } else {
+                # ЧЕККО: ИНН компании в массиве Ответ
+                $defJson = if ($null -ne $c.Ответ) { ($c.Ответ | ConvertTo-Json -Compress -Depth 3) } else { '' }
+                $isDefendant = ("$defJson" -match [regex]::Escape("$inn"))
+            }
+            if (-not $isDefendant) { continue }
+
+            # признак «банкротство» или «кредитный/денежный» иск, не связанный с деятельностью
+            $cat = "$($c.Category)$($c.ИсходТекст)$($c.Outcome)"
+            $isBk = ($c.Тип -eq 'Б') -or ($cat -match '(?i)банкротств|несостоятельн|bankrupt|конкурсн')
+            $isCredit = $cat -match '(?i)кредит|заем|займ|денежн|долг|взыскание задолженности|возврат'
+            if ($isBk -or $isCredit) { $highCases += $c }
+        }
+        if ($highCases.Count -gt 0) {
+            $bkNums = (@($highCases | ForEach-Object { if ($_.Номер) { $_.Номер } elseif ($_.Number) { $_.Number } }) -join ', ')
+            $findings += [pscustomobject]@{
+                Code = 'arb_severe'; Title = 'Компания — ответчик по банкротству/кредитным искам'; Critical = $true
+                Detail = "Дела: $bkNums"
+                Points = $script:RiskWeights.bankrupt
+            }
+            $critical = $true
+        }
     }
 
     # расторжение договора лизинга.
@@ -416,8 +459,51 @@ function Invoke-ContractorCheck {
     catch { Write-CheckLog -Stage 'ФНС' -Message "Ошибка: $($_.Exception.Message)" -Level 'warn' }
 
     # ── 5. Реестры ФНС
+    #    Дисквалификация: проверяем руководителя И всех учредителей (если ФИО есть).
+    #    Учредители на этом шаге доступны из выписки ЕГРЮЛ ($egrul.Founders). Если
+    #    выписки не было (SkipVypiska) — учредители появятся из ЧЕККО в секции 9,
+    #    тогда допроверяем их отдельно после секции 9 (см. ниже).
     $disq = $null; $restraint = $null
-    try { $disq = Test-Disqualified -Fio $subject.HeadName } catch { }
+
+    # кандидаты на проверку: руководитель + учредители (из выписки)
+    $disqNames = @()
+    if ($subject.HeadName) { $disqNames += [pscustomobject]@{ Fio = $subject.HeadName; Role = 'руководитель' } }
+    if ($egrul -and $egrul.Founders) {
+        foreach ($f in $egrul.Founders) {
+            if ($f.Name -and $f.Name -ne $subject.HeadName) {
+                $disqNames += [pscustomobject]@{ Fio = $f.Name; Role = 'учредитель' }
+            }
+        }
+    }
+    $disqNames = @($disqNames | Sort-Object Fio -Unique)
+    if ($disqNames.Count -gt 0) {
+        $disq = [pscustomobject]@{ Checked = $false; Found = $false; Count = 0; Records = @(); Reason = 'Нет ФИО' }
+        $allRecords = @()
+        $anyChecked = $false
+        foreach ($n in $disqNames) {
+            $res = $null
+            try { $res = Test-Disqualified -Fio $n.Fio } catch { }
+            if (-not $res) { continue }
+            if ($res.Checked) { $anyChecked = $true }
+            foreach ($rec in @($res.Records)) {
+                $allRecords += [pscustomobject]@{
+                    Fio = $rec.Fio; Birth = $rec.Birth; Org = $rec.Org; Position = $rec.Position
+                    Article = $rec.Article; Term = $rec.Term; Start = $rec.Start; End = $rec.End
+                    CheckedPerson = $n.Fio; Role = $n.Role
+                }
+            }
+        }
+        $disq = [pscustomobject]@{
+            Checked = $anyChecked
+            Found   = ($allRecords.Count -gt 0)
+            Count   = $allRecords.Count
+            Records = $allRecords
+            Reason  = if ($anyChecked) { '' } else { 'Реестр недоступен' }
+            Names   = @($disqNames)
+        }
+    } else {
+        $disq = [pscustomobject]@{ Checked = $false; Found = $false; Count = 0; Records = @(); Reason = 'Нет ФИО руководителя и учредителей' }
+    }
     try { $restraint = Test-RestraintMeasures -Inn $subject.Inn } catch { }
 
     # ── 6. Санкции (руководитель + учредители)
@@ -457,8 +543,15 @@ function Invoke-ContractorCheck {
     #    проверки органов) и «Доступно по подписке» (связи/бенефициары, история,
     #    оценка надёжности). Если ключа нет — все блоки остаются прежними
     #    (ручные/по подписке), т.е. программа работает без ЧЕККО.
+    #
+    #    ЦЕПОЧКА ИСТОЧНИКОВ (резерв): если ЧЕККО недоступен (ключ не задан,
+    #    суточный лимит 403, сетевой сбой) или по конкретному блоку (арбитраж,
+    #    ФССП) ЧЕККО не дал данных — автоматически подключается резервный
+    #    источник bank-checkup, если в bank_checkup.conf заданы логин/пароль.
+    #    Так блоки «Требует вашей проверки» не остаются пустыми при лимите.
     $checko = $null
-    if (Test-CheckoAvailable) {
+    $checkoAvailable = Test-CheckoAvailable
+    if ($checkoAvailable) {
         $checko = [pscustomobject]@{
             Available   = $true
             Company     = $null
@@ -502,6 +595,145 @@ function Invoke-ContractorCheck {
             Available = $false; Company = $null; LegalCases = $null; Enforcements = $null
             Contracts = $null; Inspections = $null; Reliability = $null; Timeline = $null; Fedresurs = $null
         }
+    }
+
+    # ── 9б. РЕЗЕРВ: bank-checkup, если арбитраж/ФССП/лизинг/банкротство
+    #    от ЧЕККО не получены. Срабатывает, только когда (а) ЧЕККО недоступен
+    #    целиком или по блоку вернул $null (для лизинга — $checko.Fedresurs
+    #    пуст; для банкротства — $bankruptcy недоступен), и (б) в
+    #    bank_checkup.conf заданы логин/пароль. Данные банк-чекапа заменяют
+    #    пустые блоки, источник в отчёте — 'bank-checkup'.
+    $bankNeeded = ((-not $checko.LegalCases) -or (-not $checko.Enforcements) -or
+                  (-not $checko.Fedresurs) -or (-not $bankruptcy) -or (-not $bankruptcy.Available))
+    if ($bankNeeded -and (Test-BankCheckupAvailable)) {
+        $bankSession = New-HttpSession -Name 'bank'
+        if (-not $checko.LegalCases) {
+            $lcAlt = $null
+            try { $lcAlt = Get-BankCheckupLegalCases -Inn $subject.Inn -Session $bankSession } catch {
+                Write-CheckLog -Stage 'bank-checkup' -Message "Резерв арбитража: $($_.Exception.Message)" -Level 'warn' }
+            if ($lcAlt) { $checko.LegalCases = $lcAlt; Write-CheckLog -Stage 'bank-checkup' -Message "Арбитраж взят из резерва (bank-checkup)" -Level 'info' }
+        }
+        if (-not $checko.Enforcements) {
+            $enfAlt = $null
+            try { $enfAlt = Get-BankCheckupEnforcements -Inn $subject.Inn -Session $bankSession } catch {
+                Write-CheckLog -Stage 'bank-checkup' -Message "Резерв ФССП: $($_.Exception.Message)" -Level 'warn' }
+            if ($enfAlt) { $checko.Enforcements = $enfAlt; Write-CheckLog -Stage 'bank-checkup' -Message "ФССП взят из резерва (bank-checkup)" -Level 'info' }
+        }
+        # Лизинг и существенные факты (Федресурс) — если ЧЕККО их не дал
+        if (-not $checko.Fedresurs) {
+            $fedAlt = $null
+            try { $fedAlt = Get-BankCheckupFedresurs -Inn $subject.Inn -Session $bankSession } catch {
+                Write-CheckLog -Stage 'bank-checkup' -Message "Резерв Федресурса/лизинга: $($_.Exception.Message)" -Level 'warn' }
+            if ($fedAlt) { $checko.Fedresurs = $fedAlt; Write-CheckLog -Stage 'bank-checkup' -Message "Федресурс/лизинг взят из резерва (bank-checkup)" -Level 'info' }
+        }
+        # Банкротство — только если федеральный источник не ответил
+        if (-not $bankruptcy -or -not $bankruptcy.Available) {
+            $bkAlt = $null
+            try { $bkAlt = Get-BankCheckupBankruptcy -Inn $subject.Inn -Session $bankSession } catch {
+                Write-CheckLog -Stage 'bank-checkup' -Message "Резерв банкротства: $($_.Exception.Message)" -Level 'warn' }
+            if ($bkAlt) { $bankruptcy = $bkAlt; Write-CheckLog -Stage 'bank-checkup' -Message "Банкротство взято из резерва (bank-checkup)" -Level 'info' }
+        }
+    } elseif ($bankNeeded) {
+        if (-not (Test-BankCheckupAvailable)) {
+            Write-CheckLog -Stage 'bank-checkup' -Message 'Резерв недоступен: не задан логин/пароль в bank_checkup.conf' -Level 'info'
+        }
+    }
+
+    # Допроверка дисквалификации по руководителю и учредителям, которые стали
+    # известны только из ЧЕККО (когда выписка не запрашивалась _SkipVypiska_):
+    # секция 5 выполняется до ЧЕККО, поэтому здесь дособираем ФИО руководителя
+    # (HeadFio) и всех учредителей из карточки ЧЕККО, которых ещё не проверяли,
+    # прогоняем по реестру и корректно обновляем $disq (в т.ч. «чисто» — без
+    # найденных записей), чтобы блок не писал «Нет ФИО руководителя и учредителей».
+    if ($checko -and $checko.Company -and $disq) {
+        $already = @($disq.Names | ForEach-Object { $_.Fio })
+        $fromChecko = @()
+        if ($checko.Company.HeadFio) {
+            $fromChecko += [pscustomobject]@{ Fio = $checko.Company.HeadFio; Role = 'руководитель' }
+        }
+        foreach ($f in @($checko.Company.Founders)) {
+            if ($f.ФИО) { $fromChecko += [pscustomobject]@{ Fio = $f.ФИО; Role = 'учредитель' } }
+        }
+        $newPersons = @($fromChecko | Where-Object { $_.Fio -and ($already -notcontains $_.Fio) } | Sort-Object Fio -Unique)
+        if ($newPersons.Count -gt 0) {
+            $extra = @()
+            $anyCheckedExtra = $disq.Checked
+            foreach ($p in $newPersons) {
+                $res = $null
+                try { $res = Test-Disqualified -Fio $p.Fio } catch { }
+                if (-not $res) { continue }
+                if ($res.Checked) { $anyCheckedExtra = $true }
+                foreach ($rec in @($res.Records)) {
+                    $extra += [pscustomobject]@{
+                        Fio = $rec.Fio; Birth = $rec.Birth; Org = $rec.Org; Position = $rec.Position
+                        Article = $rec.Article; Term = $rec.Term; Start = $rec.Start; End = $rec.End
+                        CheckedPerson = $p.Fio; Role = $p.Role
+                    }
+                }
+            }
+            $all = @($disq.Records) + $extra
+            $allNames = @($disq.Names) + ( @($newPersons) | ForEach-Object { [pscustomobject]@{ Fio = $_.Fio; Role = $_.Role } } )
+            $allNames = @($allNames | ForEach-Object { "$($_.Fio)|$($_.Role)" } | Sort-Object -Unique | ForEach-Object {
+                $sp = $_ -split '\|'; [pscustomobject]@{ Fio = $sp[0]; Role = $sp[1] } })
+            $disq = [pscustomobject]@{
+                Checked = $anyCheckedExtra
+                Found   = ($all.Count -gt 0)
+                Count   = $all.Count
+                Records = $all
+                Reason  = if ($anyCheckedExtra) { '' } else { 'Реестр недоступен' }
+                Names   = $allNames
+            }
+            $logExtra = if ($extra.Count -gt 0) { "записей: $($extra.Count)" } else { 'записей нет (чисто)' }
+            Write-CheckLog -Stage 'ФНС реестры' -Message ("РДЛ (допроверка ЧЕККО): проверено лиц: {0}, {1}" -f $newPersons.Count, $logExtra) -Level 'info'
+        }
+    }
+
+    # Итоговая недоимка: основной источник — ЧЕККО (СумНедоим/НедоимДата из /company,
+    # та же цифра, что у ФНС «Прозрачный бизнес»), резерв — ФНС. Если ФНС не дала
+    # задолженность (недоступна / пусто), а ЧЕККО даёт >0 — подставляем ЧЕККО,
+    # чтобы блок «Налоги и сборы» и оценка риска не показывали ложное «нет».
+    $checkoArrear = $null
+    if ($checko -and $checko.Company -and $checko.Company.Taxes) {
+        $tx = $checko.Company.Taxes
+        if ($null -ne $tx.СумНедоим) {
+            $amt = [double]$tx.СумНедоим
+            if ($amt -gt 0 -or -not $nalog -or -not $nalog.HasArrear) {
+                $checkoArrear = [pscustomobject]@{
+                    Amount = $amt
+                    Date   = $tx.НедоимДата
+                    Year   = if ($tx.НедоимДата) { ([string]$tx.НедоимДата).Substring(0,4) } else { $null }
+                    Period = if ($tx.НедоимДата) { ([string]$tx.НедоимДата).Substring(5,2) } else { $null }
+                }
+            }
+        }
+    }
+    if ($checkoArrear -and $checkoArrear.Amount -gt 0 -and
+        (-not $nalog -or -not $nalog.HasArrear)) {
+        $src = if ($nalog) { $nalog } else { [pscustomobject]@{ Available = $true; IsIp = $false } }
+        $nalog = [pscustomobject]@{
+            Available       = $true
+            IsIp            = $false
+            Company         = if ($src.Company) { $src.Company } else { $null }
+            TaxYears        = if ($src.TaxYears) { $src.TaxYears } else { @() }
+            LatestTax       = if ($src.LatestTax) { $src.LatestTax } else { $null }
+            Arrears         = @([pscustomobject]@{ Year = $checkoArrear.Year; Period = $checkoArrear.Period; Name = 'Налоговая задолженность (ЧЕККО/ФНС)'; Kbk = ''; Amount = $checkoArrear.Amount })
+            ArrearTotal     = $checkoArrear.Amount
+            HasArrear       = $true
+            ArrearPeriod    = $checkoArrear.Period
+            ArrearYear      = $checkoArrear.Year
+            ArrearDate      = $checkoArrear.Date
+            Employees       = if ($src.Employees) { $src.Employees } else { @() }
+            LatestEmployees = if ($src.LatestEmployees) { $src.LatestEmployees } else { $null }
+            TaxModes        = if ($src.TaxModes) { $src.TaxModes } else { @() }
+            OffenseYears    = if ($src.OffenseYears) { $src.OffenseYears } else { @() }
+            Income          = if ($src.Income) { $src.Income } else { @() }
+            MassAddress     = $src.MassAddress
+            Liquidation     = if ($src.Liquidation) { $src.Liquidation } else { 'Нет' }
+            Source          = 'ЧЕККО'
+        }
+        Write-CheckLog -Stage 'ФНС' -Message ("Недоимка из ЧЕККО: {0} на {1}" -f (Format-Money $checkoArrear.Amount -Short), $checkoArrear.Date) -Level 'info'
+    } elseif ($nalog -and $nalog.HasArrear -and $null -eq $nalog.Source) {
+        $nalog | Add-Member -NotePropertyName Source -NotePropertyValue 'ФНС'
     }
 
     $data = [pscustomobject]@{
