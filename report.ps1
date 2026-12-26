@@ -232,16 +232,33 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
   .company,.section,.letterhead,.legend,.rfoot{padding-left:18px;padding-right:18px}
   h1{font-size:24px}
 }
-@page{size:A4;margin:12mm 10mm}
+@page{size:A4;margin:11mm 10mm}
 @media print{
   html,body{background:#fff}
   body{-webkit-print-color-adjust:exact;print-color-adjust:exact}
   .sheet{box-shadow:none;max-width:none;background:#fff}
   .actions{display:none!important}
-  .letterhead{break-inside:avoid}
-  .company{break-inside:avoid}
-  .sec-title{break-inside:avoid}
-  .summary{break-inside:avoid}
+  /* компактная печать: шапка + карточки компании на первой странице */
+  .letterhead{break-inside:avoid;padding:15px 24px}
+  .lh-title .n,.lh-title .lp{font-size:18px}
+  .lh-sub{font-size:8.5px;letter-spacing:1.7px;margin-top:5px}
+  .company{padding:18px 26px 14px}
+  .company h1{font-size:26px}
+  .meta-line{font-size:11.5px;margin-top:6px;gap:7px}
+  .metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+  .metric{padding:9px 11px 8px}
+  .metric .cap{font-size:9px}
+  .metric .val{font-size:16px;margin-top:5px}
+  .metric .val small{font-size:11px}
+  .metric .sub{font-size:10px;margin-top:3px}
+  .metric .delta{font-size:10.5px;margin-top:2px}
+  .overall-rel{break-inside:avoid;margin-top:12px;padding:12px 16px;gap:14px}
+  .overall-rel .or-big{font-size:40px}
+  .overall-rel .or-left{min-width:130px}
+  .overall-rel .oc-row{font-size:11px}
+  .report-note{margin-top:10px;font-size:10.5px}
+  .sec-title{break-inside:avoid;margin:17px 0 9px;font-size:11px}
+  .summary{break-inside:avoid;padding:11px 15px;font-size:12px;line-height:1.55}
   .risk-box{break-inside:avoid}
   .block{break-inside:avoid}
   .metric{break-inside:avoid}
@@ -253,7 +270,9 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
   /* на печати карточки сетки идут одна под другой и свободно перетекают на новую
      страницу по одной (а не всем большим grid-контейнером), поэтому страница
      заполняется равномерно без больших пустых хвостов */
-  .blocks,.metrics,.req,.reliability{display:block}
+  .blocks,.req,.reliability{display:block}
+  .reliability .rel-verdict{margin-bottom:8px}
+  .reliability .rel-gauge{break-inside:avoid}
 }
 
 /* ── оценка надёжности: вердикт + индикаторы + табы ── */
@@ -345,6 +364,74 @@ function Get-DeltaHtml {
     $sign = if ($Value -ge 0) { '+' } else { '' }
     $year = if ($PrevYear) { " к $PrevYear году" } else { '' }
     return "<div class=`"delta $cls`">$arrow $sign$Value %$year$Suffix</div>"
+}
+
+function Get-FullEntityName {
+    # Полное название юрлица / ИП для файла: «ООО Название» или «ИП ФИО».
+    param($Subject)
+    if (-not $Subject) { return '' }
+    $raw = if ($Subject.ShortName) { $Subject.ShortName } else { $Subject.Name }
+    if (-not $raw) { return '' }
+    $form = ''
+    $display = $raw
+    if ($raw -match '^(ООО|АО|ПАО|ЗАО|ОАО|ИП)\s+(.+)$') {
+        $form = $Matches[1]
+        $display = $Matches[2]
+    }
+    $displayName = if ($Subject.Type -eq 'ip') { Get-TitleCaseName $display } else { $display }
+    if ($form) { return "$form $displayName" }
+    return $displayName
+}
+
+function Get-SafePdfName {
+    # «ANTIRISK_<наименование> <ГГГГ.ММ.ДД>.pdf», безопасное для файлов Windows
+    param([string]$Full, $Date = $null)
+    # кавычки в названии юрлица не нужны (и не разрешены в именах файлов) — убираем заранее
+    $Full = $Full -replace '["\u201c\u201d\u00ab\u00bb]', ''
+    $Full = $Full -replace "'", ''
+    $safe = ($Full -replace '[<>:\"/\\|?*\x00-\x1f]', '_').Trim().Trim('.').Trim()
+    $safe = ($safe -replace '\s+', ' ').Trim()
+    if ($safe.Length -gt 70) { $safe = $safe.Substring(0, 70).Trim().TrimEnd('.').Trim() }
+    if (-not $safe) { $safe = 'report' }
+    if (-not $Date) { $Date = Get-Date }
+    return ('ANTIRISK_{0} {1:yyyy.MM.dd}.pdf' -f $safe, $Date)
+}
+
+function Get-ReportPdfName {
+    # Имя PDF-файла по данным отчёта
+    param($Data, $Date = $null)
+    $s = if ($Data -and $Data.Subject) { $Data.Subject } else { $null }
+    $full = Get-FullEntityName -Subject $s
+    if (-not $full) { $full = 'report' }
+    return Get-SafePdfName -Full $full -Date $Date
+}
+
+function Get-HtmlDecode {
+    # декодирование HTML-сущностей без загрузки System.Web (Windows PowerShell 5.1)
+    param([string]$Text)
+    $t = $Text
+    $t = $t -replace '&quot;', '"'
+    $t = $t -replace '&#39;', "'"
+    $t = $t -replace '&apos;', "'"
+    $t = $t -replace '&lt;', '<'
+    $t = $t -replace '&gt;', '>'
+    $t = $t -replace '&amp;', '&'
+    return $t
+}
+
+function Get-ReportPdfNameFromHtml {
+    # Имя PDF-файла по HTML отчёта (для открытия из истории, без Data)
+    param([string]$Html, $Date = $null)
+    $full = ''
+    if ($Html -match '(?is)<h1>(.*?)</h1>') {
+        $h1 = $Matches[1]
+        $h1 = [regex]::Replace($h1, '<span class="form">(.*?)</span>', '$1 ')
+        $h1 = [regex]::Replace($h1, '<[^>]+>', '')
+        $h1 = Get-HtmlDecode -Text $h1
+        $full = ([regex]::Replace($h1, '\s+', ' ')).Trim()
+    }
+    if (-not $full) { $full = 'report' }
+    return Get-SafePdfName -Full $full -Date $Date
 }
 
 # ─────────────────────────── плитки метрик ───────────────────────────
@@ -1760,6 +1847,7 @@ function Build-ReportHtml {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.png" type="image/png">
 <title>$pageTitle</title>
 <style>
 $script:ReportCss
@@ -1848,7 +1936,7 @@ $(Get-SubscriptionBlocks -Data $Data)
       Категория риска определена по открытым источникам и требует подтверждения специалистом.
     </div>
     <div>
-      <b>АНТИРИСК PRO</b> · v 4.6<br>
+      <b>АНТИРИСК PRO</b> · v 4.7<br>
       Проверка выполнена локально
     </div>
   </div>

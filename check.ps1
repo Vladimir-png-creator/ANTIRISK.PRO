@@ -132,7 +132,7 @@ Save-ReportHtml -Data $d -OutPath $htmlPath | Out-Null
 if (-not $Quiet) { Write-Host ("  HTML: {0}" -f $htmlPath) -ForegroundColor Green }
 
 if ($Pdf) {
-    $pdfPath = [IO.Path]::ChangeExtension($htmlPath, '.pdf')
+    $pdfPath = Join-Path $OutDir (Get-ReportPdfName -Data $d)
     if (Save-HtmlToPdf -HtmlPath $htmlPath -PdfPath $pdfPath) {
         if (-not $Quiet) { Write-Host ("  PDF:  {0}" -f $pdfPath) -ForegroundColor Green }
     } else {

@@ -41,7 +41,7 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Forc
 $script:Reports = @{}
 $script:Counter = 0
 
-$ScriptVersion = '4.6'
+$ScriptVersion = '4.7'
 
 if ($Update) {
     # Автообновление на старте: сначала сетевой механизм (GitHub), локальная папка - запасной путь.
@@ -120,7 +120,7 @@ function Get-GithubReleaseInfo {
         $ver = $tag
         if ($ver -match '^v(?<num>[0-9])') { $ver = $ver.Substring(1) }
         $out.Version = $ver
-        $out.Files = @('launcher.ps1','check.ps1','core.ps1','engine.ps1','report.ps1','pdf.ps1','egrul.ps1','nalog.ps1','checko.ps1','fedresurs.ps1','fns_registry.ps1','sanctions.ps1','subject.ps1','bo.ps1','pdf_text.ps1','diagnose.ps1')
+        $out.Files = @('launcher.ps1','check.ps1','core.ps1','engine.ps1','report.ps1','pdf.ps1','egrul.ps1','nalog.ps1','checko.ps1','fedresurs.ps1','fns_registry.ps1','sanctions.ps1','subject.ps1','bo.ps1','pdf_text.ps1','diagnose.ps1','favicon.png')
         $out.Error = ''
     } catch {
         $out.Ok = $false; $out.Error = $_.Exception.Message
@@ -186,6 +186,43 @@ function Invoke-GithubUpdate {
             continue
         }
         Write-Host ('  Скачиваю: ' + $name) -ForegroundColor DarkGray
+        # Бинарный файл (favicon.png): качаем как есть через curl, бинарник не текст,
+        # проверка синтаксиса здесь неприменима — проверяем только PNG-сигнатуру.
+        if ($name -eq 'favicon.png') {
+            $curlPath = Get-CurlPath
+            if (-not $curlPath) {
+                Write-Host ('    не найден curl.exe - не качаю ' + $name) -ForegroundColor Red
+                $failed += $name
+                continue
+            }
+            $rqBin = Invoke-Curl -Url $remoteUrl -Binary -TimeoutSec 30
+            if (-not $rqBin.Ok -or -not $rqBin.Bytes -or $rqBin.Bytes.Length -lt 8) {
+                Write-Host ('    нет ответа: ' + $rqBin.Error) -ForegroundColor Red
+                $failed += $name
+                continue
+            }
+            $head = $rqBin.Bytes
+            # PNG сигнатура: 89 50 4E 47 0D 0A 1A 0A
+            if ($head[0] -ne 0x89 -or $head[1] -ne 0x50 -or $head[2] -ne 0x4E -or $head[3] -ne 0x47) {
+                Write-Host ('    некорректный PNG - не ставлю.') -ForegroundColor Red
+                $failed += $name
+                continue
+            }
+            # резервная копия текущей версии (если файл есть)
+            if (Test-Path -LiteralPath $target) {
+                $backup = $target + '.bak'
+                try { Copy-Item -LiteralPath $target -Destination $backup -Force -ErrorAction Stop }
+                catch { Write-Host ('    не удалось сделать .bak: ' + $_.Exception.Message) -ForegroundColor Yellow }
+            }
+            try {
+                [System.IO.File]::WriteAllBytes($target, $head)
+                $downloaded += $name
+            } catch {
+                Write-Host ('    не удалось записать: ' + $_.Exception.Message) -ForegroundColor Red
+                $failed += $name
+            }
+            continue
+        }
         $rq = Invoke-HttpGet -Url $remoteUrl -TimeoutSec 30
         if (-not $rq.Ok) {
             Write-Host ('    нет ответа: ' + $rq.Error) -ForegroundColor Red
@@ -327,6 +364,7 @@ function Get-StartPageHtml {
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.png" type="image/png">
 <title>АНТИРИСК PRO — проверка юридических лиц и ИП</title>
 <style>
 :root{
@@ -921,7 +959,7 @@ function Get-ChoicePageHtml {
     }
 
     return @"
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — выбор организации</title>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><link rel="icon" href="/favicon.png" type="image/png"><title>АНТИРИСК PRO — выбор организации</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;font-family:"Segoe UI",Tahoma,sans-serif;color:#16202B;
@@ -993,7 +1031,7 @@ function Get-ErrorPageHtml {
     $queryLine = if ($Query) { "<div class=`"q`">Запрос: <b>$(Get-HtmlSafe $Query)</b></div>" } else { '' }
 
     return @"
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — ошибка</title>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><link rel="icon" href="/favicon.png" type="image/png"><title>АНТИРИСК PRO — ошибка</title>
 <style>
 body{margin:0;min-height:100vh;display:grid;place-items:center;font-family:"Segoe UI",Tahoma,sans-serif;
   background:linear-gradient(172deg,#4CABDA 0%,#2E82BC 46%,#14527E 100%);color:#16202B;padding:32px}
@@ -1025,7 +1063,7 @@ $detailsHtml
 
 function Get-LegalPageHtml {
     return @'
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — правовая информация</title>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><link rel="icon" href="/favicon.png" type="image/png"><title>АНТИРИСК PRO — правовая информация</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;font-family:"Segoe UI",Tahoma,sans-serif;color:#16202B;
@@ -1057,7 +1095,7 @@ h2{margin:0 0 6px;font-size:21px;color:#1B3A5C}
 function Get-AboutPageHtml {
     $ver = 'v ' + $ScriptVersion
     return @'
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — сведения о продукте</title>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><link rel="icon" href="/favicon.png" type="image/png"><title>АНТИРИСК PRO — сведения о продукте</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;font-family:"Segoe UI",Tahoma,sans-serif;color:#16202B;
@@ -1127,7 +1165,7 @@ function Get-HistoryPageHtml {
     }
 
     return @'
-<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>АНТИРИСК PRO — история поиска</title>
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><link rel="icon" href="/favicon.png" type="image/png"><title>АНТИРИСК PRO — история поиска</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;min-height:100vh;font-family:"Segoe UI",Tahoma,sans-serif;color:#16202B;
@@ -1243,6 +1281,9 @@ function Invoke-CheckRequest {
         Get-ChildItem -LiteralPath $OutDir -Filter 'report_*.pdf' -ErrorAction SilentlyContinue |
             Where-Object { $_.LastWriteTime -lt $cutoff } |
             Remove-Item -Force -ErrorAction SilentlyContinue
+        Get-ChildItem -LiteralPath $OutDir -Filter 'ANTIRISK_*.pdf' -ErrorAction SilentlyContinue |
+            Where-Object { $_.LastWriteTime -lt $cutoff } |
+            Remove-Item -Force -ErrorAction SilentlyContinue
     } catch { }
 
     $script:Reports[$id] = [pscustomobject]@{
@@ -1307,17 +1348,20 @@ try {
                         $cand = Join-Path $OutDir ([System.IO.Path]::GetFileName($reffile))
                         if (Test-Path -LiteralPath $cand) {
                             if ($download -eq '1') {
-                                # Скачать PDF отчёта из истории
-                                $pdfPath = [System.IO.Path]::ChangeExtension($cand, '.pdf')
+                                # Скачать PDF отчёта из истории — имя по названию юрлица/ИП и дате отчёта
+                                $histHtml = [System.Text.Encoding]::UTF8.GetString([System.IO.File]::ReadAllBytes($cand))
+                                $histDate = (Get-Item -LiteralPath $cand).LastWriteTime
+                                $pdfName = Get-ReportPdfNameFromHtml -Html $histHtml -Date $histDate
+                                if (-not $pdfName) { $pdfName = 'report.pdf' }
+                                $pdfPath = Join-Path $OutDir $pdfName
                                 if (-not (Test-Path -LiteralPath $pdfPath)) {
                                     $ok = Save-HtmlToPdf -HtmlPath $cand -PdfPath $pdfPath -TimeoutSec 60
                                     if (-not $ok) {
-                                        Send-Html -Client $client -Html (Get-ErrorPageHtml -Message 'PDF не создан: нужен Microsoft Edge или Google Chrome.') 
+                                        Send-Html -Client $client -Html (Get-ErrorPageHtml -Message 'PDF не создан: нужен Microsoft Edge или Google Chrome.')
                                         break
                                     }
                                 }
                                 $bytes = [System.IO.File]::ReadAllBytes($pdfPath)
-                                $pdfName = [System.IO.Path]::GetFileName($pdfPath)
                                 Send-Response -Client $client -ContentType 'application/pdf' -Body $bytes `
                                     -ExtraHeaders @{ 'Content-Disposition' = ('attachment; filename*=UTF-8''''{0}' -f [uri]::EscapeDataString($pdfName)) }
                                 break
@@ -1363,10 +1407,11 @@ try {
                         Send-Html -Client $client -Html (Get-ErrorPageHtml -Message 'Отчёт не найден.') -Status 404
                         break
                     }
+                    $pdfName = if ($rep.Data) { Get-ReportPdfName -Data $rep.Data } elseif ($rep.Html) { Get-ReportPdfNameFromHtml -Html $rep.Html } else { 'report.pdf' }
+                    $pdfFile = Join-Path $OutDir $pdfName
                     if (-not $rep.PdfPath -or -not (Test-Path $rep.PdfPath)) {
                         $htmlFile = Join-Path $OutDir ("tmp_$id.html")
                         [IO.File]::WriteAllText($htmlFile, $rep.Html, (New-Object Text.UTF8Encoding($false)))
-                        $pdfFile = Join-Path $OutDir ("tmp_$id.pdf")
                         $ok = Save-HtmlToPdf -HtmlPath $htmlFile -PdfPath $pdfFile
                         Remove-Item -LiteralPath $htmlFile -Force -ErrorAction SilentlyContinue
                         if (-not $ok) {
@@ -1377,7 +1422,7 @@ try {
                     }
                     $bytes = [IO.File]::ReadAllBytes($rep.PdfPath)
                     Send-Response -Client $client -ContentType 'application/pdf' -Body $bytes `
-                        -ExtraHeaders @{ 'Content-Disposition' = "attachment; filename=`"antirisk_$id.pdf`"" }
+                        -ExtraHeaders @{ 'Content-Disposition' = ('attachment; filename*=UTF-8''''{0}' -f [uri]::EscapeDataString($pdfName)) }
                 }
 
                 '^/legal$' {
@@ -1422,8 +1467,14 @@ try {
                         -ExtraHeaders @{ 'Content-Disposition' = $cd }
                 }
 
-                '^/favicon\.ico$' {
-                    Send-Response -Client $client -Status 200 -ContentType 'image/x-icon' -Body ([byte[]]@())
+                '^/favicon\.(png|ico)$' {
+                    $icoPath = Join-Path $root 'favicon.png'
+                    if (Test-Path -LiteralPath $icoPath) {
+                        $icoBytes = [System.IO.File]::ReadAllBytes($icoPath)
+                        Send-Response -Client $client -ContentType 'image/png' -Body $icoBytes
+                    } else {
+                        Send-Response -Client $client -Status 204 -ContentType 'image/png' -Body ([byte[]]@())
+                    }
                 }
 
                 '^/exit$' {
@@ -1468,6 +1519,7 @@ try {
                     $shutHtml = @'
 <!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/favicon.png" type="image/png">
 <title>АНТИРИСК PRO — работа завершена</title>
 <style>
 body{margin:0;background:#E9F1FA;color:#1A1A1A;font-family:'Segoe UI','Segoe UI Variable',Roboto,Arial,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh}
