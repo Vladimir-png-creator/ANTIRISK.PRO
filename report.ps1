@@ -30,7 +30,7 @@ $script:ReportCss = @'
 body{margin:0;font-family:var(--font);color:var(--ink);background:var(--bg);font-size:14px;line-height:1.5;-webkit-font-smoothing:antialiased}
 .sheet{max-width:1180px;margin:0 auto;background:#fff;box-shadow:0 1px 0 var(--line)}
 
-.letterhead{position:relative;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:18px 34px;color:#fff;overflow:hidden;
+.letterhead{position:relative;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:18px 26px;color:#fff;overflow:hidden;
   background:radial-gradient(700px 260px at 12% -40%, rgba(120,200,235,.55) 0%, rgba(120,200,235,0) 70%),
              radial-gradient(600px 300px at 92% 140%, rgba(9,41,68,.55) 0%, rgba(9,41,68,0) 70%),
              linear-gradient(150deg,#4CABDA 0%, #2E82BC 52%, #1B5B8A 100%);}
@@ -40,23 +40,23 @@ body{margin:0;font-family:var(--font);color:var(--ink);background:var(--bg);font
   -webkit-mask-image:linear-gradient(90deg,transparent,#000 30%,#000 70%,transparent);
   mask-image:linear-gradient(90deg,transparent,#000 30%,#000 70%,transparent);}
 .lh-brand{position:relative;z-index:2;display:flex;align-items:center;gap:13px}
-.lh-shield{width:44px;height:44px;border-radius:11px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);display:grid;place-items:center;flex:none}
-.lh-shield svg{width:26px;height:26px;display:block}
+.lh-shield{width:46px;height:46px;border-radius:11px;background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.28);display:grid;place-items:center;flex:none}
+.lh-shield svg{width:30px;height:34px;display:block}
 .lh-title{display:flex;align-items:baseline;gap:10px;line-height:1}
 .lh-title .n{font-size:22px;font-weight:800;letter-spacing:.2px}
 .lh-title .lp{font-size:22px;font-weight:800;letter-spacing:.2px;color:#A8DBF4}
-.lh-sub{font-size:9.5px;font-weight:700;letter-spacing:2.1px;text-transform:uppercase;color:rgba(255,255,255,.78);margin-top:6px}
+.lh-sub{font-size:10px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;color:rgba(255,255,255,.78);margin-top:6px}
 .lh-right{position:relative;z-index:2;display:flex;align-items:center;gap:14px}
 .lh-meta{text-align:right;font-size:11.5px;color:rgba(255,255,255,.8);line-height:1.45}
 .lh-meta b{display:block;font-size:12.5px;color:#fff;font-weight:700;letter-spacing:.2px}
-.risk-pill{display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;background:#fff;color:#fff;
+.risk-pill{display:flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;color:#fff;
   font-size:12px;font-weight:800;letter-spacing:1.1px;text-transform:uppercase;box-shadow:0 6px 18px -8px rgba(6,28,48,.55);white-space:nowrap}
-.risk-pill i{width:8px;height:8px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.28)}
-.risk-pill.risk-low{background:var(--ok)}
-.risk-pill.risk-medium{background:var(--warn)}
-.risk-pill.risk-high{background:var(--bad)}
+.risk-pill i{width:8px;height:8px;border-radius:50%;background:rgba(255,255,255,.75)}
+.risk-pill.risk-low{background:linear-gradient(135deg,#25A05C,var(--ok))}
+.risk-pill.risk-medium{background:linear-gradient(135deg,#D68A1B,var(--warn))}
+.risk-pill.risk-high{background:linear-gradient(135deg,#DA3A3A,var(--bad))}
 
-.company{padding:26px 34px 22px}
+.company{padding:26px 26px 22px}
 .company-top{display:flex;align-items:flex-start;justify-content:space-between;gap:22px;flex-wrap:wrap}
 .actions{display:flex;gap:9px;flex-wrap:wrap;align-items:flex-start}
 .btn{font-family:var(--font);font-size:13.5px;font-weight:700;border-radius:9px;padding:11px 20px;cursor:pointer;
@@ -117,7 +117,7 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
   .oc-chip{display:inline-flex;align-items:center;gap:3px;padding:2px 7px;border-radius:999px;background:#EEF3F8;color:var(--navy-700);font-size:10px}
   .oc-chip b{font-weight:800}
 
-.section{padding:0 34px}
+.section{padding:0 26px}
 .sec-title{margin:30px 0 13px;font-size:12px;font-weight:800;letter-spacing:1.9px;text-transform:uppercase;color:var(--blue-600);display:flex;align-items:center;gap:12px}
 .sec-title::after{content:"";flex:1;height:1px;background:var(--line)}
 .sec-title .hint{font-size:10.5px;letter-spacing:.4px;font-weight:600;color:#AFBCC8;text-transform:none}
@@ -156,7 +156,7 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
 
 /* блоки */
 .blocks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
-.block{background:#fff;border:1px solid var(--line);border-radius:12px;padding:15px 17px 16px;display:flex;flex-direction:column;min-height:132px}
+.block{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px 17px 16px;display:flex;flex-direction:column;min-height:132px}
 .block .bh{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
 .block .bt{flex:1;font-size:11.5px;font-weight:800;letter-spacing:.9px;text-transform:uppercase;color:var(--blue-600);line-height:1.4}
 .tag{font-size:10px;font-weight:700;letter-spacing:.4px;padding:2px 7px;border-radius:999px;white-space:nowrap;background:#EFF7F2;color:#177954}
@@ -208,17 +208,17 @@ h1 .form{text-transform:uppercase;font-size:27px;color:var(--blue-600);font-weig
 .axis{display:flex;justify-content:space-between;font-size:10.5px;color:#AFBCC8;margin-top:2px}
 
 /* ручные проверки */
-.manual-block{background:#fff;border:1px solid var(--line);border-radius:12px;padding:15px 17px 16px;display:flex;flex-direction:column;min-height:132px}
+.manual-block{background:#fff;border:1px solid var(--line);border-radius:14px;padding:15px 17px 16px;display:flex;flex-direction:column;min-height:132px}
 .manual-block .bt{flex:1;font-size:11.5px;font-weight:800;letter-spacing:.9px;text-transform:uppercase;color:var(--blue-600);line-height:1.4}
 .manual-block .empty{margin-top:11px;font-size:12.5px;color:var(--muted);background:#F6F8FA;border-radius:8px;padding:11px 13px}
 .manual-block .p.on{background:var(--blue-100);color:var(--blue-600);border-color:#CFE4F1}
 
-.legend{display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:11px 34px;background:#F7FAFC;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2);font-size:11.5px;color:var(--muted)}
+.legend{display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:11px 26px;background:#F7FAFC;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2);font-size:11.5px;color:var(--muted)}
 .legend span{display:inline-flex;align-items:center;gap:6px}
 .dotl{width:7px;height:7px;border-radius:50%}
 .dotl.a{background:var(--ok)} .dotl.m{background:var(--warn)} .dotl.s{background:#9AA7B4} .dotl.e{background:var(--bad)}
 
-.rfoot{margin-top:28px;padding:20px 34px 26px;border-top:1px solid var(--line);background:#FAFCFD;
+.rfoot{margin-top:28px;padding:20px 26px 26px;border-top:1px solid var(--line);background:#FAFCFD;
   display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap;font-size:11px;color:var(--soft);line-height:1.6}
 .rfoot b{color:var(--muted);font-weight:600}
 .rfoot .src{max-width:720px}
@@ -1936,7 +1936,7 @@ $(Get-SubscriptionBlocks -Data $Data)
       Категория риска определена по открытым источникам и требует подтверждения специалистом.
     </div>
     <div>
-      <b>АНТИРИСК PRO</b> · v 4.7<br>
+      <b>АНТИРИСК PRO</b> · v 4.8<br>
       Проверка выполнена локально
     </div>
   </div>

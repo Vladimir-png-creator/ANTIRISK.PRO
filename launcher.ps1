@@ -41,7 +41,7 @@ if (-not (Test-Path $OutDir)) { New-Item -ItemType Directory -Path $OutDir -Forc
 $script:Reports = @{}
 $script:Counter = 0
 
-$ScriptVersion = '4.7'
+$ScriptVersion = '4.8'
 
 if ($Update) {
     # Автообновление на старте: сначала сетевой механизм (GitHub), локальная папка - запасной путь.
@@ -368,196 +368,182 @@ function Get-StartPageHtml {
 <title>АНТИРИСК PRO — проверка юридических лиц и ИП</title>
 <style>
 :root{
-  --navy-700:#1B3A5C; --navy-600:#2E5C8A; --blue-600:#256E9F; --blue-500:#2E7FB8;
-  --ink:#16202B; --muted:#5B6B7C; --line:#E1E7EE;
-  --font:"Segoe UI Variable Text","Segoe UI",Tahoma,"Helvetica Neue",sans-serif;
+  --brand-dark:#0F3460; --brand-accent:#2E86DE; --ink:#1A1A1A; --muted:#666666;
+  --line:#E3E9EF; --line-soft:#EEF2F6; --bg:#0d2c46; --card:#FFFFFF;
+  --ok:#1E8E4E; --warn:#C77700; --bad:#C62828; --blue:#2E86DE;
+  --radius:12px;
+  --font:'Segoe UI','Segoe UI Variable',Roboto,'Helvetica Neue',Arial,sans-serif;
 }
 *{box-sizing:border-box}
 html,body{height:100%}
-body{margin:0;font-family:var(--font);color:var(--ink);background:#0d2c46;display:flex;flex-direction:column;min-height:100vh;-webkit-font-smoothing:antialiased}
-.topbar{position:relative;z-index:5;display:flex;align-items:center;justify-content:space-between;gap:24px;padding:16px 32px;
-  background:linear-gradient(180deg,#FAFBFC 0%,#F1F4F7 100%);border-bottom:1px solid rgba(20,55,90,.10);box-shadow:0 1px 0 rgba(255,255,255,.9) inset}
-.brand{display:flex;align-items:center;gap:14px}
-.shield-tile{width:52px;height:52px;border-radius:12px;background:#EEF2F6;display:grid;place-items:center;box-shadow:0 1px 2px rgba(20,55,90,.14),0 0 0 1px rgba(20,55,90,.06)}
-.shield-tile svg{width:32px;height:32px;display:block}
-.brand-line{display:flex;align-items:baseline;gap:10px;line-height:1}
-.brand-name{font-size:27px;font-weight:800;letter-spacing:.2px;color:var(--navy-700)}
-.brand-pro{font-size:27px;font-weight:800;letter-spacing:.2px;color:var(--blue-500)}
-.brand-sub{font-size:10.5px;font-weight:700;letter-spacing:2.2px;color:var(--navy-600);margin-top:6px;text-transform:uppercase}
-.topbar-right{display:flex;align-items:center;gap:10px}
-.chip{font-size:12px;font-weight:600;padding:7px 12px;border-radius:999px;background:#fff;color:var(--navy-600);border:1px solid rgba(46,92,138,.22);white-space:nowrap}
-.chip.dot::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:#3FA0D4;margin-right:7px;vertical-align:1px}
+body{margin:0;background-color:var(--bg);
+  background-image:
+    radial-gradient(1100px 640px at 18% -10%, rgba(105,196,232,.55) 0%, rgba(105,196,232,0) 62%),
+    radial-gradient(900px 560px at 88% 8%, rgba(88,176,220,.42) 0%, rgba(88,176,220,0) 60%),
+    radial-gradient(1200px 700px at 60% 118%, rgba(9,41,68,.72) 0%, rgba(9,41,68,0) 66%),
+    linear-gradient(172deg,#4CABDA 0%, #3E9CD2 20%, #2E82BC 46%, #1F6396 72%, #14527E 100%);
+  background-attachment:fixed;
+  color:var(--ink);font-family:var(--font);font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased}
+.wrap{max-width:960px;margin:0 auto 60px;padding:0 20px}
 
-.hero{position:relative;flex:1;display:grid;place-items:center;padding:56px 24px 96px;overflow:hidden;
-  background:radial-gradient(1100px 640px at 18% -10%, rgba(105,196,232,.55) 0%, rgba(105,196,232,0) 62%),
-             radial-gradient(900px 560px at 88% 8%, rgba(88,176,220,.42) 0%, rgba(88,176,220,0) 60%),
-             radial-gradient(1200px 700px at 60% 118%, rgba(9,41,68,.72) 0%, rgba(9,41,68,0) 66%),
-             linear-gradient(172deg,#4CABDA 0%, #3E9CD2 20%, #2E82BC 46%, #1F6396 72%, #14527E 100%)}
-.hero::before{content:"";position:absolute;inset:0;pointer-events:none;
-  background-image:linear-gradient(rgba(255,255,255,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.055) 1px,transparent 1px);
-  background-size:64px 64px;
-  -webkit-mask-image:radial-gradient(900px 620px at 50% 42%, #000 0%, transparent 78%);
-  mask-image:radial-gradient(900px 620px at 50% 42%, #000 0%, transparent 78%);}
-.hero::after{content:"";position:absolute;width:820px;height:820px;right:-180px;bottom:-360px;opacity:.07;pointer-events:none;
-  background:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='0.7'><path d='M12 2.6 20.4 5.8v6.1c0 5-3.5 8.5-8.4 9.9-4.9-1.4-8.4-4.9-8.4-9.9V5.8L12 2.6Z'/><path d='m8.3 12.1 2.6 2.6 4.9-5.1'/></svg>") center/contain no-repeat}
-.inner{position:relative;z-index:2;width:100%;max-width:1080px;text-align:center}
-.eyebrow{margin:0 0 14px;font-size:12px;font-weight:700;letter-spacing:3.2px;text-transform:uppercase;color:rgba(255,255,255,.82)}
-h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacing:-.4px;color:#fff;text-shadow:0 2px 18px rgba(6,28,48,.28)}
-.searchrow{display:flex;align-items:stretch;gap:12px;margin:0 auto;max-width:900px}
-.searchbox{flex:1;display:flex;align-items:center;background:#fff;border-radius:14px;
-  box-shadow:0 24px 60px -20px rgba(8,32,58,.55),0 2px 6px rgba(8,32,58,.18);padding:6px 6px 6px 18px;min-width:0;transition:box-shadow .22s ease,transform .22s ease}
-.searchbox:focus-within{box-shadow:0 0 0 3px rgba(255,255,255,.55),0 24px 60px -20px rgba(8,32,58,.55);transform:translateY(-1px)}
-.searchbox .lens{width:21px;height:21px;flex:none;color:#8C9BAB;margin-right:12px}
-#q{flex:1;min-width:0;border:0;outline:0;background:transparent;font-family:var(--font);font-size:16px;color:var(--ink);padding:14px 8px 14px 0}
-#q::placeholder{color:#8C9BAB;font-size:15.5px}
-.btn{font-family:var(--font);font-size:15px;font-weight:700;letter-spacing:.3px;border-radius:10px;cursor:pointer;white-space:nowrap;
-  transition:transform .18s ease,background .18s ease,box-shadow .18s ease,border-color .18s ease;border:1px solid transparent}
-.btn:active{transform:translateY(1px)}
-.btn-primary{padding:0 34px;background:#1E2733;color:#fff;box-shadow:0 8px 20px -8px rgba(16,24,34,.55)}
-.btn-primary:hover{background:#111925}
-.btn-ghost{padding:0 26px;background:rgba(255,255,255,.06);color:#fff;border:1.5px solid rgba(255,255,255,.62)}
-.btn-ghost:hover{background:rgba(255,255,255,.16);border-color:#fff}
-.btn-ghost[aria-expanded="true"]{background:#fff;color:var(--navy-700);border-color:#fff}
-.under{margin:22px auto 0;max-width:900px;display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:8px 10px;color:rgba(255,255,255,.9);font-size:13.5px}
-.under .label{opacity:.72;margin-right:2px}
-.example{background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;color:#fff;cursor:pointer;transition:background .16s ease,border-color .16s ease}
-.example:hover{background:rgba(255,255,255,.26);border-color:rgba(255,255,255,.5)}
-.modes{margin-top:30px;display:flex;justify-content:center;gap:26px;flex-wrap:wrap;font-size:13px;color:rgba(255,255,255,.78)}
-.mode-item{display:flex;align-items:center;gap:7px}
-.mode-item svg{width:15px;height:15px;opacity:.85}
-.hint{margin:14px auto 0;max-width:900px;font-size:13.5px;font-weight:600;color:#FFE3B0;height:0;opacity:0;transition:opacity .2s ease}
-.hint.show{height:auto;opacity:1}
+/* ---------- шапка (по левому краю) ---------- */
+.header{max-width:960px;margin:0 auto;padding:40px 20px 24px;text-align:left}
+.logo{display:flex;align-items:center;gap:20px}
+.logo .icon{width:104px;height:116px;display:block;flex:none}
+.brand{display:flex;flex-direction:column;justify-content:center}
+.title{color:#FFFFFF;font-family:var(--font);font-size:50px;font-weight:800;text-decoration:underline;letter-spacing:.5px;margin:0;line-height:1.05;text-shadow:0 2px 14px rgba(6,28,48,.35)}
+.title .pro{color:#A8DBF4}
+.subtitle{color:rgba(255,255,255,.92);font-family:Arial,'Helvetica Neue',sans-serif;font-size:14px;line-height:1.4;margin:8px 0 0;letter-spacing:.2px}
+.subtitle .sub2{font-size:10px;display:block}
 
-.panel{position:relative;z-index:3;max-width:900px;margin:26px auto 0;text-align:left;background:#fff;border-radius:16px;
-  box-shadow:0 30px 70px -24px rgba(8,32,58,.55);overflow:hidden;display:none}
-.panel.open{display:block;animation:pop .26s cubic-bezier(.2,.8,.3,1) both}
-@keyframes pop{from{opacity:0;transform:translateY(-10px) scale(.99)}to{opacity:1;transform:none}}
-.panel-head{display:flex;align-items:center;justify-content:space-between;padding:18px 24px;border-bottom:1px solid var(--line);background:linear-gradient(180deg,#FBFCFD,#F5F7FA)}
-.panel-head h2{margin:0;font-size:15px;font-weight:700;color:var(--navy-700)}
-.panel-head .sub{font-size:12.5px;color:var(--muted);font-weight:500;margin-top:3px}
-.close{border:0;background:#EEF2F6;color:#5B6B7C;width:32px;height:32px;border-radius:9px;cursor:pointer;font-size:17px;display:grid;place-items:center}
-.close:hover{background:#E1E7EE;color:var(--navy-700)}
-.panel-body{padding:22px 24px 8px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 18px}
-.field{display:flex;flex-direction:column;gap:7px}
-.field label{font-size:11.5px;font-weight:700;letter-spacing:.6px;text-transform:uppercase;color:#7A8A99}
-.field input,.field select{font-family:var(--font);font-size:14px;color:var(--ink);padding:11px 13px;border:1px solid var(--line);border-radius:9px;background:#FBFCFD;outline:0;width:100%;transition:border-color .16s,box-shadow .16s,background .16s}
-.field input:focus,.field select:focus{border-color:var(--blue-500);background:#fff;box-shadow:0 0 0 3px rgba(46,127,184,.14)}
-.field input::placeholder{color:#AAB7C3}
-.segmented{display:flex;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#FBFCFD}
-.segmented button{flex:1;border:0;background:transparent;cursor:pointer;font-family:var(--font);font-size:13.5px;font-weight:600;color:#5B6B7C;padding:11px 8px;transition:background .16s,color .16s}
+/* ---------- блок поиска (карточка до 600px) ---------- */
+.search-block{max-width:600px;margin:0 auto 40px;padding:24px;background:var(--card);border-radius:var(--radius);box-shadow:0 4px 12px rgba(0,0,0,.08);border:1px solid #E6EBF1}
+.section-title{font-size:18px;font-weight:700;color:var(--brand-dark);margin:0 0 4px}
+.section-hint{font-size:13px;color:var(--muted);margin:0 0 20px}
+.search-form{display:flex;flex-direction:column;gap:14px}
+.input{width:100%;padding:12px 16px;border:1px solid var(--line);border-radius:8px;font-size:16px;font-family:inherit;color:var(--ink);background:var(--card);transition:.15s;box-sizing:border-box}
+.input::placeholder{color:#9AA3AE}
+.input:hover{border-color:#A7B4C2}
+.input:focus{outline:none;border-color:var(--brand-accent);box-shadow:0 0 0 3px rgba(46,134,222,.16)}
+.hint{font-size:12.5px;color:#B45309;font-weight:600;min-height:16px;transition:opacity .2s ease;opacity:0}
+.hint.show{opacity:1}
+.examples{display:flex;flex-wrap:wrap;gap:8px}
+.example{background:#F5F7FA;border:1px solid var(--line);border-radius:999px;padding:5px 12px;font-size:13px;font-weight:600;color:var(--brand-dark);cursor:pointer;transition:background .16s,border-color .16s;font-family:inherit}
+.example:hover{background:#EDF3FA;border-color:#C9DBEA}
+.btn-row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.btn-primary{background:var(--brand-dark);color:#FFFFFF;padding:14px 26px;border-radius:8px;font-size:16px;font-family:inherit;font-weight:600;cursor:pointer;border:none;transition:.15s}
+.btn-primary:hover{background:#14406e}
+.btn-primary:active{transform:translateY(0)}
+.btn-primary:disabled{background:#7d93af;cursor:default}
+.btn-ghost{background:#fff;color:var(--brand-dark);border:1.5px solid rgba(46,134,222,.45);padding:12px 22px;border-radius:8px;font-size:14.5px;font-weight:700;cursor:pointer;font-family:inherit;transition:.15s}
+.btn-ghost:hover{background:#F0F7FD;border-color:var(--brand-accent)}
+.btn-ghost[aria-expanded="true"]{background:#EAF3F9;border-color:var(--brand-accent)}
+.disclaimer{margin:20px 0 0;font-size:12px;color:#666666;line-height:1.5}
+.disclaimer p{margin:4px 0}
+
+/* ---------- расширенный поиск ---------- */
+.panel{border-top:1px solid var(--line-soft);margin-top:2px;padding-top:16px;display:none}
+.panel.open{display:block}
+.panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:12px}
+.panel-head h2{margin:0;font-size:14px;font-weight:700;color:var(--brand-dark)}
+.close{border:0;background:#EEF2F6;color:#5B6B7C;width:30px;height:30px;border-radius:8px;cursor:pointer;font-size:15px;display:grid;place-items:center}
+.close:hover{background:#E1E7EE;color:var(--brand-dark)}
+.panel-body{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px 14px}
+.field{display:flex;flex-direction:column;gap:6px}
+.field label{font-size:11px;font-weight:700;letter-spacing:.5px;text-transform:uppercase;color:#7A8A99}
+.field input,.field select{font-family:inherit;font-size:13.5px;color:var(--ink);padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#FBFCFD;outline:0;width:100%;transition:border-color .16s,box-shadow .16s,background .16s;box-sizing:border-box}
+.field input:focus,.field select:focus{border-color:var(--brand-accent);background:#fff;box-shadow:0 0 0 3px rgba(46,134,222,.14)}
+.segmented{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#FBFCFD}
+.segmented button{flex:1;border:0;background:transparent;cursor:pointer;font-family:inherit;font-size:13px;font-weight:600;color:#5B6B7C;padding:10px 6px;transition:background .16s,color .16s}
 .segmented button+button{border-left:1px solid var(--line)}
-.segmented button[aria-pressed="true"]{background:var(--navy-700);color:#fff}
-.panel-foot{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:16px 24px;margin-top:14px;border-top:1px solid var(--line);background:#FBFCFD}
-.panel-foot .note{font-size:12.5px;color:var(--muted)}
-.btn-sm{padding:10px 20px;font-size:14px;border-radius:9px}
-.btn-navy{background:var(--navy-700);color:#fff}
-.btn-navy:hover{background:#14375A}
-.btn-line{background:#fff;color:var(--navy-600);border:1px solid rgba(46,92,138,.32)}
-.btn-line:hover{border-color:var(--navy-600);background:#F3F7FB}
+.segmented button[aria-pressed="true"]{background:var(--brand-dark);color:#fff}
+.panel-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 0 0;margin-top:12px;border-top:1px solid var(--line-soft)}
+.panel-foot .note{font-size:12px;color:var(--muted)}
+.panel-foot .actions-row{display:flex;gap:8px}
+.btn-sm{padding:9px 18px;font-size:13.5px;border-radius:8px;font-weight:700;cursor:pointer;font-family:inherit}
+.btn-line{background:#fff;color:var(--brand-dark);border:1px solid rgba(46,134,222,.4)}
+.btn-line:hover{border-color:var(--brand-accent);background:#F3F7FB}
+.btn-navy{background:var(--brand-dark);color:#fff;border:none}
+.btn-navy:hover{background:#14406e}
 
-.foot{position:relative;z-index:2;padding:16px 32px;display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap;
-  font-size:12px;color:rgba(255,255,255,.6);background:rgba(9,32,53,.42);border-top:1px solid rgba(255,255,255,.10)}
-.foot .sources{display:flex;gap:14px;flex-wrap:wrap}
-.foot b{color:rgba(255,255,255,.82);font-weight:600}
-.foot-links a{color:rgba(255,255,255,.78);text-decoration:none;border-bottom:1px solid rgba(255,255,255,.35);transition:color .16s,border-color .16s}
-.foot-links a:hover{color:#fff;border-color:#fff}
-.foot-links .sep{opacity:.4;margin:0 8px}
-.foot-shutdown{background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.5);border-radius:8px;padding:7px 16px;font-family:inherit;font-size:12.5px;font-weight:700;cursor:pointer;transition:background .16s,border-color .16s}
-.foot-shutdown:hover{background:rgba(255,255,255,.22);border-color:#fff}
-.foot-shutdown:active{transform:translateY(1px)}
+/* ---------- панель кнопок ---------- */
+.actions-bar{max-width:600px;margin:0 auto 30px;display:flex;flex-direction:column;gap:10px}
+.update-msg{color:rgba(255,255,255,.78);text-align:center;min-height:16px;font-size:13px}
+.update-msg.warn{color:#FFD24A}
+.update-msg.ok{color:#7FE08F}
+.update-msg.err{color:#FF9B9B}
+.update-confirm{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
+.update-confirm .update-btn{padding:6px 14px;font-size:12px}
+.action-row{display:flex;justify-content:center;gap:10px;flex-wrap:wrap}
+.update-btn{background:#2F4360;color:#fff;border:1px solid rgba(255,255,255,.28);padding:10px 18px;font-size:12.5px;font-weight:700;letter-spacing:.04em;border-radius:10px;cursor:pointer;font-family:inherit;transition:.15s;white-space:nowrap;text-transform:uppercase}
+.update-btn:hover{background:#3A5478;border-color:rgba(255,255,255,.45)}
+.update-btn:disabled{opacity:.6;cursor:default}
+.update-btn.shutdown-btn{background:#7A3131;border-color:#B46868}
+.update-btn.shutdown-btn:hover{background:#8E3A3A}
+.update-btn.up-yes{background:#1E6EA8;border-color:#2E86DE}
+.update-btn.up-yes:hover{background:#26649A}
 
-/* прогресс */
+/* ---------- подвал ---------- */
+.site-foot{max-width:960px;margin:0 auto;padding:0 20px 34px;text-align:center}
+.site-foot .legal-link{font-size:13px;color:rgba(255,255,255,.85);text-decoration:none;border-bottom:1px solid rgba(255,255,255,.35);padding-bottom:1px;cursor:pointer}
+.site-foot .legal-link:hover{color:#FFFFFF;border-bottom-color:#FFFFFF}
+.site-foot .site-ver{display:block;margin-top:10px;font-size:12px;color:rgba(255,255,255,.55)}
+
+/* ---------- прогресс ---------- */
 .overlay{position:fixed;inset:0;background:rgba(9,32,53,.72);backdrop-filter:blur(3px);display:none;place-items:center;z-index:50}
 .overlay.show{display:grid}
 .spinner{width:46px;height:46px;border-radius:50%;border:3px solid rgba(255,255,255,.22);border-top-color:#fff;animation:spin 1s linear infinite;margin:0 auto 18px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .progress{background:#fff;border-radius:16px;padding:30px 40px;text-align:center;max-width:420px;box-shadow:0 30px 70px -20px rgba(0,0,0,.5)}
-.progress h3{margin:0 0 8px;font-size:17px;color:var(--navy-700)}
+.progress h3{margin:0 0 8px;font-size:17px;color:var(--brand-dark)}
 .progress p{margin:0;font-size:13px;color:var(--muted);line-height:1.5}
 
-.rise{opacity:0;transform:translateY(14px);animation:rise .6s cubic-bezier(.2,.75,.3,1) forwards}
-@keyframes rise{to{opacity:1;transform:none}}
-.d1{animation-delay:.05s}.d2{animation-delay:.14s}.d3{animation-delay:.23s}.d4{animation-delay:.32s}
-@media (max-width:860px){.searchrow{flex-direction:column}.btn-primary{padding:16px 28px}.btn-ghost{padding:14px 20px}.panel-body{grid-template-columns:1fr 1fr}h1{font-size:29px}.topbar{padding:14px 18px}.topbar-right{display:none}}
-@media (max-width:560px){.panel-body{grid-template-columns:1fr}.brand-name,.brand-pro{font-size:22px}}
+@media(max-width:640px){
+  .wrap{padding:0 14px}
+  .header{padding:28px 14px 20px}
+  .logo{gap:14px}
+  .logo .icon{width:72px;height:82px}
+  .title{font-size:36px}
+  .subtitle{font-size:12px}
+  .search-block{padding:18px}
+  .panel-body{grid-template-columns:1fr 1fr}
+}
+@media(max-width:430px){
+  .panel-body{grid-template-columns:1fr}
+  .btn-row{flex-direction:column;align-items:stretch}
+  .btn-primary,.btn-ghost{width:100%;text-align:center}
+}
 </style>
 </head>
 <body>
 
-<header class="topbar">
-  <div class="brand">
-    <div class="shield-tile">
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <defs><linearGradient id="sh" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E5C8A"/><stop offset="1" stop-color="#1B3A5C"/></linearGradient></defs>
-        <path d="M12 1.9 21 5.3v6.5c0 5.4-3.8 9.1-9 10.5-5.2-1.4-9-5.1-9-10.5V5.3L12 1.9Z" fill="url(#sh)"/>
-        <path d="m7.8 12 2.9 2.9 5.5-5.7" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/>
-      </svg>
+<header class="header">
+  <div class="logo">
+    <svg class="icon" width="104" height="116" viewBox="0 0 72 82" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+      <defs><linearGradient id="sg" x1="0" y1="0" x2="1" y2="1">
+        <stop offset="0%" stop-color="#2E5C8A"/><stop offset="100%" stop-color="#1B3A5C"/>
+      </linearGradient></defs>
+      <path d="M36 2 L68 12 L68 42 C68 60 54 72 36 80 C18 72 4 60 4 42 L4 12 Z" fill="url(#sg)" stroke="#16304A" stroke-width="2"/>
+      <path d="M36 8 L62 16 L62 42 C62 56 51 66 36 73 C21 66 10 56 10 42 L10 16 Z" fill="none" stroke="#7FA8CC" stroke-width="1.5" opacity="0.6"/>
+      <path d="M22 40 L32 50 L50 30" fill="none" stroke="#FFFFFF" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    <div class="brand">
+      <h1 class="title">АНТИРИСК<span class="pro"> PRO</span></h1>
+      <p class="subtitle"><span class="sub1">ПРОВЕРКА КОНТРАГЕНТА</span><br /><span class="sub2">ЮРИДИЧЕСКИЕ ЛИЦА И ИП</span></p>
     </div>
-    <div>
-      <div class="brand-line"><span class="brand-name">АНТИРИСК</span><span class="brand-pro">PRO</span></div>
-      <div class="brand-sub">Сервис проверки контрагента</div>
-    </div>
-  </div>
-  <div class="topbar-right">
-    <span class="chip dot">Юридические лица · ИП</span>
-    <span class="chip">v __VERSION__</span>
   </div>
 </header>
 
-<main class="hero">
-  <div class="inner">
-    <p class="eyebrow rise d1">Проверка контрагента</p>
-    <h1 class="rise d2">Анализ юрлица или ИП<br>по ключевым параметрам</h1>
-
-    <form method="get" action="/check" id="searchForm" class="rise d3">
-      <div class="searchrow">
-        <div class="searchbox">
-          <svg class="lens" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"/><path d="m16.5 16.5 4.2 4.2"/>
-          </svg>
-          <input id="q" name="q" type="text" autocomplete="off" spellcheck="false" placeholder="Введите ОГРН, ИНН, ОКПО, название, ФИО или ОКВЭД">
-          <button class="btn btn-primary" type="submit" id="go">Поиск</button>
-        </div>
-        <button class="btn btn-ghost" type="button" id="adv" aria-expanded="false">Расширенный поиск</button>
+<div class="wrap">
+  <section class="search-block">
+    <h2 class="section-title">Кого проверяем</h2>
+    <p class="section-hint">Введите ОГРН, ИНН, ОКПО, название, ФИО или ОКВЭД — откроется подробный отчёт по автоматическим источникам.</p>
+    <form id="searchForm" class="search-form" method="get" action="/check">
+      <input id="q" name="q" type="text" class="input" autocomplete="off" spellcheck="false" placeholder="ОГРН, ИНН, название, ФИО или ОКВЭД">
+      <p class="hint" id="hint" role="alert"></p>
+      <div class="examples">
+        <button class="example" type="button">3665824691</button>
+        <button class="example" type="button">ООО Камышинка</button>
+        <button class="example" type="button">10.39.1</button>
+      </div>
+      <div class="btn-row">
+        <button class="btn-primary" type="submit" id="go">Проверить</button>
+        <button class="btn-ghost" type="button" id="adv" aria-expanded="false">Расширенный поиск</button>
+      </div>
+      <div class="disclaimer">
+        <p>Данные никуда не отправляются: сервер работает только на этом компьютере.</p>
+        <p>Часть реестров закрыта капчей — по ним будет показан блок «требуется ручная проверка» со ссылками.</p>
       </div>
     </form>
 
-    <div class="hint" id="hint">Введите ИНН, ОГРН или название компании — не менее 3 символов.</div>
-
-    <div class="under rise d4">
-      <span class="label">Например:</span>
-      <button class="example" type="button">3665824691</button>
-      <button class="example" type="button">ООО Камышинка</button>
-      <button class="example" type="button">10.39.1</button>
-    </div>
-
-    <div class="modes rise d4">
-      <span class="mode-item">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 20V9l8-5 8 5v11"/><path d="M9 20v-6h6v6"/></svg>
-        Реквизиты из ЕГРЮЛ / ЕГРИП
-      </span>
-      <span class="mode-item">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 3v18M3 12h18"/></svg>
-        Бухотчётность, налоги, суды
-      </span>
-      <span class="mode-item">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="18" r="2.4"/><path d="M8 8l8 8"/></svg>
-        Связи и лизинг
-      </span>
-    </div>
-
     <div class="panel" id="panel">
       <div class="panel-head">
-        <div>
-          <h2>Расширенный поиск</h2>
-          <div class="sub">Ищем не по одному идентификатору, а по совокупности признаков</div>
-        </div>
+        <h2>Расширенный поиск</h2>
         <button class="close" type="button" id="closePanel" aria-label="Закрыть">✕</button>
       </div>
-
       <div class="panel-body">
         <div class="field">
-          <label>Страна</label>
+          <label for="country">Страна</label>
           <select id="country" disabled>
             <option>Россия</option>
             <option>Беларусь — скоро</option>
@@ -573,7 +559,7 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
           </div>
         </div>
         <div class="field">
-          <label>Регион</label>
+          <label for="region">Регион</label>
           <select id="region">
             <option>Любой регион</option>
             <option>г. Москва</option>
@@ -585,55 +571,51 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
           </select>
         </div>
         <div class="field">
-          <label>ОКВЭД</label>
+          <label for="okved">ОКВЭД</label>
           <input type="text" id="okved" placeholder="Например, 10.39.1">
         </div>
         <div class="field">
-          <label>ОКПО</label>
+          <label for="okpo">ОКПО</label>
           <input type="text" id="okpo" placeholder="ОКПО организации">
         </div>
         <div class="field">
-          <label>Название</label>
+          <label for="name">Название</label>
           <input type="text" id="name" placeholder="Часть названия">
         </div>
         <div class="field">
-          <label>ИНН</label>
+          <label for="inn">ИНН</label>
           <input type="text" id="inn" placeholder="10 или 12 цифр">
         </div>
       </div>
-
       <div class="panel-foot">
         <div class="note">Заполните любое поле — остальные можно не трогать</div>
-        <div class="actions">
-          <button class="btn btn-sm btn-line" type="button" id="reset">Сбросить</button>
-          <button class="btn btn-sm btn-navy" type="button" id="apply">Применить и найти</button>
+        <div class="actions-row">
+          <button class="btn-sm btn-line" type="button" id="reset">Сбросить</button>
+          <button class="btn-sm btn-navy" type="button" id="apply">Применить и найти</button>
         </div>
       </div>
     </div>
+  </section>
 
-  </div>
-</main>
-
-<footer class="foot">
-  <div class="sources">
-    <span>Источники: <b>ЕГРЮЛ / ЕГРИП</b></span>
-    <span><b>ФНС</b></span>
-    <span><b>ГИР БО</b></span>
-    <span><b>ФССП</b></span>
-    <span><b>ЕФРСБ</b></span>
-    <span><b>Росфинмониторинг</b></span>
-  </div>
-  <div class="foot-links"><a href="/legal">Правовая информация</a><span class="sep">·</span><a href="/about">Сведения о продукте</a><span class="sep">·</span><a href="/history">История поиска</a></div>
-  <div class="shutdown">
+  <div class="actions-bar">
     <span class="update-msg" id="updateMsg"></span>
     <span class="update-confirm" id="updateConfirm" style="display:none">
-      <button type="button" class="foot-shutdown" id="updateGo">Скачать сейчас</button>
-      <button type="button" class="foot-shutdown" id="updateLater">Позже</button>
+      <button type="button" class="update-btn up-yes" id="updateGo">Скачать сейчас</button>
+      <button type="button" class="update-btn" id="updateLater">Позже</button>
     </span>
-    <button type="button" class="foot-shutdown" id="updateBtn">Проверка обновлений</button>
-    <button type="button" class="foot-shutdown" id="shutdownBtn">Завершить работу</button>
+    <div class="action-row">
+      <button type="button" class="update-btn" id="historyBtn">ИСТОРИЯ ПОИСКА</button>
+      <button type="button" class="update-btn" id="updateBtn">ПРОВЕРКА ОБНОВЛЕНИЙ</button>
+      <button type="button" class="update-btn shutdown-btn" id="shutdownBtn">ЗАВЕРШИТЬ РАБОТУ</button>
+    </div>
   </div>
-  <div>Локальная проверка · данные не покидают ваш компьютер</div>
+</div>
+
+<footer class="site-foot">
+  <a class="legal-link" href="/history">История поиска</a>
+  <a class="legal-link" href="/legal">Правовая информация</a>
+  <a class="legal-link" href="/about">Сведения о продукте</a>
+  <span class="site-ver">__VERSION__</span>
 </footer>
 
 <div class="overlay" id="overlay">
@@ -715,6 +697,9 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
     });
   });
 
+  var historyBtn = document.getElementById('historyBtn');
+  if (historyBtn) { historyBtn.addEventListener('click', function(){ location.href = '/history'; }); }
+
   var shutdownBtn = document.getElementById('shutdownBtn');
   if (shutdownBtn) {
     shutdownBtn.addEventListener('click', function(){
@@ -760,7 +745,7 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
         if (j.ok && j.available) {
           pendingVersion = j.version;
           updateMsg.textContent = 'Доступна версия ' + j.version + '. Скачать сейчас?';
-          updateConfirm.style.display = 'inline-flex';
+          updateConfirm.style.display = 'flex';
           updateBtn.disabled = false;
         } else {
           updateMsg.textContent = j.ok ? 'Версия актуальна (' + j.current + ').' : (j.error || 'Не удалось проверить.');
@@ -785,6 +770,7 @@ h1{margin:0 0 34px;font-size:38px;line-height:1.18;font-weight:700;letter-spacin
 </html>
 '@.Replace('__VERSION__', $ScriptVersion)
 }
+
 
 # ─────────────────────────── разбор запроса ───────────────────────────
 
