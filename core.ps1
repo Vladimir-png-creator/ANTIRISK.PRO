@@ -446,7 +446,9 @@ function Get-GrowthPercent {
     param($Current, $Previous)
     if (-not $Current -or -not $Previous) { return $null }
     $c = [double]$Current; $p = [double]$Previous
-    if ($p -eq 0) { return $null }
+    # процент роста бессмысленен при нулевой или отрицательной базе
+    # (переписывание знаков даёт противоположный и вводящий в заблуждение результат)
+    if ($p -le 0) { return $null }
     return [math]::Round((($c - $p) / $p) * 100, 0)
 }
 

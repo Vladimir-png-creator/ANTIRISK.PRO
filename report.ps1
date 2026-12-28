@@ -464,10 +464,17 @@ function Get-MetricTiles {
 
     # 2. прибыль
     $profVal = if ($f -and $f.Available -and $null -ne $f.Profit) { Format-Money $f.Profit -Short } else { '—' }
-    $profDelta = if ($f -and $f.Available -and $null -ne $f.ProfitGrowth) {
-        Get-DeltaHtml -Value $f.ProfitGrowth -PrevYear $f.YearPrev
-    } elseif ($f -and $f.Available -and $null -ne $f.Profit -and $f.Profit -lt 0) {
-        '<div class="delta down">убыток по итогам года</div>'
+    $profDelta = if ($f -and $f.Available -and $null -ne $f.Profit) {
+        # процент бессмыслен при прошлогоднем убытке: показываем рост словами
+        if ($null -ne $f.ProfitPrev -and [double]$f.ProfitPrev -lt 0 -and [double]$f.Profit -gt 0) {
+            '<div class="delta up">▲ из убытка в прибыль</div>'
+        } elseif ($null -ne $f.ProfitGrowth) {
+            Get-DeltaHtml -Value $f.ProfitGrowth -PrevYear $f.YearPrev
+        } elseif ($f.Profit -lt 0) {
+            '<div class="delta down">убыток по итогам года</div>'
+        } else {
+            '<div class="sub">нет данных</div>'
+        }
     } else {
         '<div class="sub">нет данных</div>'
     }
@@ -544,9 +551,11 @@ function Get-MetricTiles {
   и надёжности ЧЕККО (Balance.Негатив). Вердикт строится по порогам.
 
   Компоненты:
-    riskPart = min(Score*2, 10)      риск 0 баллов -> 0, 5+ баллов -> 10
+    riskPart = min(Score, 10)        риск 0 баллов -> 0, 10+ баллов -> 10
     relPart  = Негатив/10            негатив 0% -> 0, 50% -> 5, 100% -> 10
     composite = round(riskPart*0.6 + relPart*0.4)   риск весит чуть больше
+  # Порог High поднят до 10 баллов (не-критические факторы не дают «высокий»
+  # уровень, только критические находки) — см. RiskThresholds в engine.ps1.
   Если данных о риске нет — показываем «—», без ложного числа.
 #>
 function Get-OverallReliabilityBadge {
@@ -564,7 +573,7 @@ function Get-OverallReliabilityBadge {
     $riskScore = if ($hasRisk) { [double]$Data.Risk.Score } else { $null }
     $negPct = if ($hasRel) { [double]$rel.Balance.Негатив } else { $null }
 
-    $riskPart = if ($null -ne $riskScore) { [math]::Min([double]$riskScore * 2.0, 10.0) } else { 0.0 }
+    $riskPart = if ($null -ne $riskScore) { [math]::Min([double]$riskScore, 10.0) } else { 0.0 }
     $relPart  = if ($null -ne $negPct) { [math]::Min([double]$negPct / 10.0, 10.0) } else { 0.0 }
 
     $composite = [math]::Round($riskPart * 0.6 + $relPart * 0.4, 1)
@@ -1936,7 +1945,7 @@ $(Get-SubscriptionBlocks -Data $Data)
       Категория риска определена по открытым источникам и требует подтверждения специалистом.
     </div>
     <div>
-      <b>АНТИРИСК PRO</b> · v 4.8<br>
+      <b>АНТИРИСК PRO</b> · v 4.9<br>
       Проверка выполнена локально
     </div>
   </div>
